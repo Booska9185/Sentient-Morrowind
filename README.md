@@ -4,6 +4,9 @@
 
 One unified AI overhaul across both engines featuring cloned Morrowind voices, `* Chat *` inside Morrowind's vanilla dialogue menu, save-synchronized branching memories, group radiant scenes, local ESM/ESP lore indexing, gameplay actions & parley, and a live 3D World & Local Map in the Web Control Panel (`http://127.0.0.1:50008`).
 
+- **Community & Support Discord:** https://discord.gg/ahYdDkcdZ5
+- **Downloads & Releases:** https://github.com/Booska9185/Sentient-Morrowind/releases
+
 ---
 
 ## Downloads & Installation
