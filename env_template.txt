@@ -1,0 +1,121 @@
+# ==============================================================================
+# Sentient Morrowind - Environment Configuration (.env)
+# ==============================================================================
+# Copy/rename this file to '.env' in your Morrowind root folder.
+# You can also edit all settings live from the Web Control Panel at:
+#   http://127.0.0.1:50008
+#
+# Providers:
+#   1. Local model (Default): LM Studio / llama.cpp server, Ollama, KoboldCpp
+#   2. Google Gemini (cloud option)
+#   3. OpenRouter (cloud option: Claude, GPT-4o, DeepSeek, Llama, etc.)
+# Only the provider selected by API_PROVIDER is used (no silent cloud fallback).
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. LOCAL MODEL (Default)
+# Start your local server first. LM Studio: http://127.0.0.1:1234/v1
+# Ollama: http://127.0.0.1:11434/v1. Use 127.0.0.1 rather than localhost.
+# ------------------------------------------------------------------------------
+API_PROVIDER=local
+LOCAL_LLM_URL=http://127.0.0.1:1234/v1
+LOCAL_LLM_MODEL=google/gemma-4-12b-qat
+
+# ------------------------------------------------------------------------------
+# 2. GOOGLE GEMINI (cloud option)
+# Get a key at: https://aistudio.google.com/
+# To use: set API_PROVIDER=gemini.
+# ------------------------------------------------------------------------------
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE
+PRIMARY_MODEL=gemini-3.5-flash-lite
+FALLBACK_MODEL=gemini-3.1-flash-lite-preview
+LIGHTWEIGHT_MODEL=gemma-4-26b-a4b-it
+
+# ------------------------------------------------------------------------------
+# 3. OPENROUTER (cloud option)
+# Get a key at: https://openrouter.ai/keys
+# To use: set API_PROVIDER=openrouter and paste your key below.
+# ------------------------------------------------------------------------------
+# OPENROUTER_API_KEY=sk-or-v1-YOUR_KEY_HERE
+# OPENROUTER_MODEL=anthropic/claude-3.5-sonnet
+
+# ==============================================================================
+# 4. VOICE & AMBIENT IMMERSION
+# ==============================================================================
+# Strict voice path: toggle-to-talk (V) -> whisper-server -> cloned voice server.
+# Set VOICE_OUTPUT_ENABLED=false or MIC_ENABLED=false if playing subtitle-only.
+MIC_ENABLED=true
+VOICE_OUTPUT_ENABLED=true
+AMBIENT_BARKS_ENABLED=true
+WHISPER_SERVER_URL=http://127.0.0.1:8080
+WHISPER_LANGUAGE=en
+XTTS_SERVICE_URL=http://127.0.0.1:8021
+XTTS_MODEL=main
+XTTS_LANGUAGE=en
+XTTS_LOW_VRAM=true
+XTTS_ENABLE_LIP_SYNC=true
+VOICE_REFERENCE_DIR=Data Files/Sound/Vo
+
+# ==============================================================================
+# 5. HOTKEYS (Shared across OpenMW & MWSE)
+# ==============================================================================
+HOTKEY_TALK=K
+MICROPHONE_HOTKEY=V
+# Opens the typing box. A letter, or ENTER.
+HOTKEY_TYPE=ENTER
+HOTKEY_LISTEN=L
+HOTKEY_DESCRIBE=O
+HOTKEY_ACCEPT=Y
+HOTKEY_DECLINE=N
+
+# ==============================================================================
+# 5b. GAMEPLAY SWITCHES (also on the Web Control Panel's Settings tab)
+# ==============================================================================
+# Who hears you when you speak or type:
+#   open = your current conversation partner (or whoever is nearest)
+#   look = whoever is under your crosshair at that moment
+MIC_TARGET_MODE=open
+# Typing box (press HOTKEY_TYPE). Works alongside the microphone.
+TEXT_INPUT_ENABLED=true
+# Voice replies to the "* Chat *" topic in the normal dialogue menu. false = text only, like vanilla.
+DIALOGUE_CHAT_VOICE=true
+# "Speak now" / "Wait..." label next to the mic icon, so you know when it is recording.
+MIC_READY_ICON=true
+# "Talking to: <name>" at the top of the screen.
+SHOW_ACTIVE_NPC_NAME=true
+# Lore-friendly generated names for generic NPCs and creatures. Set false if you use
+# another naming mod or prefer the original names (e.g. "Guard").
+GENERATED_NAMES_ENABLED=true
+# Which creatures can talk:
+#   all      = every creature
+#   sentient = Daedra, ghosts, Sixth House creatures, Dwemer constructs,
+#              humanoid creatures and unique talkers; animals, skeletons and zombies stay silent
+#   none     = no creature talks
+CREATURE_SPEECH=all
+# How fast NPCs speak: 1.15 = natural conversation (default), 1.0 = the slower, dramatic
+# pace of Morrowind's own voice actors. Choices: 0.9, 1.0, 1.1, 1.15, 1.2, 1.3, 1.4
+VOICE_SPEED=1.15
+
+# ==============================================================================
+# 5c. LANGUAGE
+# ==============================================================================
+# Language NPCs answer in (English, Russian, German, French, Polish, ...).
+# Also set WHISPER_LANGUAGE and XTTS_LANGUAGE above to the matching code (e.g. ru).
+AI_REPLY_LANGUAGE=English
+# Original Morrowind (MWSE) only: cp1252 = English/Western European game,
+# cp1251 = Russian/Cyrillic game. OpenMW players can ignore this.
+MWSE_TEXT_ENCODING=cp1252
+# Optional: your XTTS speakers folder, so custom voice clips are found even if the
+# voice server can't list them (e.g. C:\xtts\speakers).
+# XTTS_SPEAKERS_DIR=C:\xtts\speakers
+# The daemon starts an xtts-api-server install by itself if it finds one here
+# (folder containing venv\ and speakers\). Default: C:\xtts
+# XTTS_SERVER_DIR=C:\xtts
+# auto = cuda on NVIDIA cards, cpu otherwise. Or force cuda / cpu.
+# XTTS_DEVICE=auto
+
+# ==============================================================================
+# 6. OPTIONAL DEBUG SWITCH
+# ==============================================================================
+# Verbose logging: startup banner, per-request IPC trace, provider self-test.
+# SENTIENT_DEBUG=1

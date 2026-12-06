@@ -1,0 +1,3 @@
+GLOBAL: scripts/sentient_morrowind/sent_global.lua
+PLAYER: scripts/sentient_morrowind/openmw_main.lua
+NPC, CREATURE: scripts/sentient_morrowind/sent_actor.lua

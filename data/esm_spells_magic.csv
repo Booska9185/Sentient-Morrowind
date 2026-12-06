@@ -1,0 +1,1878 @@
+source_esm,record_type,id,name,effect_count
+Morrowind.esm,BSGN,Fay,The Mage,0
+Morrowind.esm,BSGN,Elfborn,The Apprentice,0
+Morrowind.esm,BSGN,Wombburned,The Atronach,0
+Morrowind.esm,BSGN,Blessed Touch Sign,The Ritual,0
+Morrowind.esm,BSGN,Warwyrd,The Warrior,0
+Morrowind.esm,BSGN,Charioteer,The Steed,0
+Morrowind.esm,BSGN,Lady's Favor,The Lady,0
+Morrowind.esm,BSGN,Trollkin,The Lord,0
+Morrowind.esm,BSGN,Hara,The Thief,0
+Morrowind.esm,BSGN,Mooncalf,The Lover,0
+Morrowind.esm,BSGN,Beggar's Nose,The Tower,0
+Morrowind.esm,BSGN,Star-Cursed,The Serpent,0
+Morrowind.esm,BSGN,Moonshadow Sign,The Shadow,0
+Morrowind.esm,SPEL,test_spell,Test Spell,1
+Morrowind.esm,SPEL,voice of the emperor,Voice of the Emperor,1
+Morrowind.esm,SPEL,eye of fear,Eye of Fear,1
+Morrowind.esm,SPEL,eye of night,Eye of Night,1
+Morrowind.esm,SPEL,immune to poison,Immune to Poison,1
+Morrowind.esm,SPEL,immune to disease,Immune to Disease,1
+Morrowind.esm,SPEL,beast tongue,Beast Tongue,1
+Morrowind.esm,SPEL,star of the west,Star of the West,1
+Morrowind.esm,SPEL,adrenaline rush,Adrenaline Rush,5
+Morrowind.esm,SPEL,resist poison_75,Resist Poison,1
+Morrowind.esm,SPEL,resist disease_75,Resist Disease,1
+Morrowind.esm,SPEL,resist magicka_50,Resist Magicka,1
+Morrowind.esm,SPEL,thunder fist,Thunder Fist,1
+Morrowind.esm,SPEL,woad,Woad,1
+Morrowind.esm,SPEL,immune to frost,Immune to Frost,1
+Morrowind.esm,SPEL,resist shock_50,Resist Shock,1
+Morrowind.esm,SPEL,weakness fire_50,Weakness to Fire,1
+Morrowind.esm,SPEL,weakness magicka_50,Weakness to Magicka,1
+Morrowind.esm,SPEL,weakness frost_25,Weakness to Frost,1
+Morrowind.esm,SPEL,weakness shock_25,Weakness to Shock,1
+Morrowind.esm,SPEL,burning hand,Burning Hand,1
+Morrowind.esm,SPEL,ancestor guardian,Ancestor Guardian,1
+Morrowind.esm,SPEL,resist fire_50,Resist Fire,1
+Morrowind.esm,SPEL,dragon skin,Dragon Skin,1
+Morrowind.esm,SPEL,magicka mult bonus_5,Magicka Bonus,1
+Morrowind.esm,SPEL,magicka mult bonus_15,Magicka Bonus,1
+Morrowind.esm,SPEL,hearth heal,Hearth Heal,1
+Morrowind.esm,SPEL,frost_shield,Frost Shield,1
+Morrowind.esm,SPEL,wizard's brand,Wizard's Brand,1
+Morrowind.esm,SPEL,argonian breathing,Water Breathing,1
+Morrowind.esm,SPEL,buoyancy,Buoyancy,1
+Morrowind.esm,SPEL,burden,Burden,1
+Morrowind.esm,SPEL,burden touch,Burden Touch,1
+Morrowind.esm,SPEL,burden of sin,Burden of Sin,1
+Morrowind.esm,SPEL,heavy burden,Heavy Burden,1
+Morrowind.esm,SPEL,heavy burden touch,Heavy Burden Touch,1
+Morrowind.esm,SPEL,great burden of sin,Great Burden of Sin,1
+Morrowind.esm,SPEL,crushing burden,Crushing Burden,1
+Morrowind.esm,SPEL,crushing burden touch,Crushing Burden Touch,1
+Morrowind.esm,SPEL,crushing burden of sin,Crushing Burden of Sin,1
+Morrowind.esm,SPEL,weary,Weary,1
+Morrowind.esm,SPEL,cruel weary,Cruel Weary,1
+Morrowind.esm,SPEL,dire weary,Dire Weary,1
+Morrowind.esm,SPEL,great feather,Great Feather,1
+Morrowind.esm,SPEL,strong feather,Strong Feather,1
+Morrowind.esm,SPEL,feather,Feather,1
+Morrowind.esm,SPEL,ulms juicedaw's feather,Ulms's Juicedaw's Feather,1
+Morrowind.esm,SPEL,fire barrier,Fire Barrier,1
+Morrowind.esm,SPEL,fire shield,Fire Shield,1
+Morrowind.esm,SPEL,strong fire shield,Strong Fire Shield,1
+Morrowind.esm,SPEL,fierce fire shield,Fierce Fire Shield,1
+Morrowind.esm,SPEL,frost barrier,Frost Barrier,1
+Morrowind.esm,SPEL,strong frost shield,Strong Frost Shield,1
+Morrowind.esm,SPEL,fierce frost shield,Fierce Frost Shield,1
+Morrowind.esm,SPEL,jump,Jump,1
+Morrowind.esm,SPEL,tinur's hoptoad,Tinur's Hoptoad,1
+Morrowind.esm,SPEL,great levitate,Great Levitate,1
+Morrowind.esm,SPEL,strong levitate,Strong Levitate,1
+Morrowind.esm,SPEL,levitate,Levitate,1
+Morrowind.esm,SPEL,wild levitate,Wild Levitate,1
+Morrowind.esm,SPEL,fenrick's doorjam,Fenrick's Doorjam,1
+Morrowind.esm,SPEL,lock,Lock,1
+Morrowind.esm,SPEL,great open,Great Open,1
+Morrowind.esm,SPEL,strong open,Strong Open,1
+Morrowind.esm,SPEL,wild open,Wild Open,1
+Morrowind.esm,SPEL,open,Open,1
+Morrowind.esm,SPEL,ondusi's open door,Ondusi's Open Door,1
+Morrowind.esm,SPEL,shield,Shield,1
+Morrowind.esm,SPEL,first barrier,First Barrier,1
+Morrowind.esm,SPEL,second barrier,Second Barrier,1
+Morrowind.esm,SPEL,third barrier,Third Barrier,1
+Morrowind.esm,SPEL,fourth barrier,Fourth Barrier,1
+Morrowind.esm,SPEL,fifth barrier,Fifth Barrier,1
+Morrowind.esm,SPEL,sixth barrier,Sixth Barrier,1
+Morrowind.esm,SPEL,shock barrier,Shock Barrier,1
+Morrowind.esm,SPEL,shock shield,Shock Shield,1
+Morrowind.esm,SPEL,strong shock shield,Strong Shock Shield,1
+Morrowind.esm,SPEL,fierce shock shield,Fierce Shock Shield,1
+Morrowind.esm,SPEL,water breathing,Water Breathing,1
+Morrowind.esm,SPEL,vivec's kiss,Vivec's Kiss,1
+Morrowind.esm,SPEL,water walking,Water Walking,1
+Morrowind.esm,SPEL,blessed touch,Blessed Touch,1
+Morrowind.esm,SPEL,blessed word,Blessed Word,1
+Morrowind.esm,SPEL,holy touch,Holy Touch,1
+Morrowind.esm,SPEL,holy word,Holy Word,1
+Morrowind.esm,SPEL,saintly touch,Saintly Touch,1
+Morrowind.esm,SPEL,saintly word,Saintly Word,1
+Morrowind.esm,SPEL,bound dagger,Bound Dagger,1
+Morrowind.esm,SPEL,bound longsword,Bound Longsword,1
+Morrowind.esm,SPEL,bound mace,Bound Mace,1
+Morrowind.esm,SPEL,bound battle-axe,Bound Battle-Axe,1
+Morrowind.esm,SPEL,bound spear,Bound Spear,1
+Morrowind.esm,SPEL,bound longbow,Bound Longbow,1
+Morrowind.esm,SPEL,bound cuirass,Bound Cuirass,1
+Morrowind.esm,SPEL,bound helm,Bound Helm,1
+Morrowind.esm,SPEL,bound gauntlets,Bound Gauntlets,1
+Morrowind.esm,SPEL,bound boots,Bound Boots,1
+Morrowind.esm,SPEL,bound shield,Bound Shield,1
+Morrowind.esm,SPEL,ghost guard,Ghost Guard,1
+Morrowind.esm,SPEL,summon ancestral ghost,Summon Ancestral Ghost,1
+Morrowind.esm,SPEL,summon bonelord,Summon Bonelord,1
+Morrowind.esm,SPEL,summon clanfear,Summon Clannfear,1
+Morrowind.esm,SPEL,summon daedroth,Summon Daedroth,1
+Morrowind.esm,SPEL,summon dremora,Summon Dremora,1
+Morrowind.esm,SPEL,summon golden saint,Summon Golden Saint,1
+Morrowind.esm,SPEL,summon greater bonewalker,Summon Greater Bonewalker,1
+Morrowind.esm,SPEL,summon least bonewalker,Summon Least Bonewalker,1
+Morrowind.esm,SPEL,summon scamp,Summon Scamp,1
+Morrowind.esm,SPEL,bone guard,Bone Guard,1
+Morrowind.esm,SPEL,summon winged twilight,Summon Winged Twilight,1
+Morrowind.esm,SPEL,turn undead,Turn Undead,1
+Morrowind.esm,SPEL,curse agility,Curse Agility,1
+Morrowind.esm,SPEL,grave curse: agility,Grave Curse: Agilitiy,1
+Morrowind.esm,SPEL,dread curse: agility,Dread Curse: Agility,1
+Morrowind.esm,SPEL,stumble,Stumble,1
+Morrowind.esm,SPEL,curse endurance,Curse Endurance,1
+Morrowind.esm,SPEL,grave curse: endurance,Grave Curse: Endurance,1
+Morrowind.esm,SPEL,dread curse: endurance,Dread Curse: Endurance,1
+Morrowind.esm,SPEL,gripes,Gripes,1
+Morrowind.esm,SPEL,curse fatigue,Curse Fatigue,1
+Morrowind.esm,SPEL,grave curse: fatigue,Grave Curse: Fatigue,1
+Morrowind.esm,SPEL,dread curse: fatigue,Dread Curse: Fatigue,1
+Morrowind.esm,SPEL,doze,Doze,1
+Morrowind.esm,SPEL,fleabite,Fleabite,1
+Morrowind.esm,SPEL,hornhand,Hornhand,1
+Morrowind.esm,SPEL,ironhand,Ironhand,1
+Morrowind.esm,SPEL,knuckle luck,Knuckle Luck,1
+Morrowind.esm,SPEL,ash curse: fatigue,Ash Curse: Fatigue,2
+Morrowind.esm,SPEL,curse health,Curse Health,1
+Morrowind.esm,SPEL,grave curse: health,Grave Curse: Health,1
+Morrowind.esm,SPEL,dread curse: health,Dread Curse: Health,1
+Morrowind.esm,SPEL,spirit knife,Spirit Knife,1
+Morrowind.esm,SPEL,blood sacrifice,Blood Sacrifice,1
+Morrowind.esm,SPEL,heartbite,Heartbite,1
+Morrowind.esm,SPEL,ash curse: health,Ash Curse: Health,2
+Morrowind.esm,SPEL,firefist,Firefist,2
+Morrowind.esm,SPEL,five fingers of pain,Five Fingers of Pain,5
+Morrowind.esm,SPEL,black hand,Black Hand,2
+Morrowind.esm,SPEL,stormhand,Stormhand,2
+Morrowind.esm,SPEL,curse intelligence,Curse Intelligence,1
+Morrowind.esm,SPEL,grave curse: intelligence,Grave Curse: Intelligence,1
+Morrowind.esm,SPEL,dread curse: intelligence,Dread Curse: Intelligence,1
+Morrowind.esm,SPEL,fuddle,Fuddle,1
+Morrowind.esm,SPEL,curse luck,Curse Luck,1
+Morrowind.esm,SPEL,grave curse: luck,Grave Curse: Luck,1
+Morrowind.esm,SPEL,dread curse: luck,Dread Curse: Luck,1
+Morrowind.esm,SPEL,hex,Hex,1
+Morrowind.esm,SPEL,curse personality,Curse Personality,1
+Morrowind.esm,SPEL,grave curse: personality,Grave Curse: Personality,1
+Morrowind.esm,SPEL,dread curse: personality,Dread Curse: Personality,1
+Morrowind.esm,SPEL,evil eye,Evil Eye,1
+Morrowind.esm,SPEL,curse speed,Curse Speed,1
+Morrowind.esm,SPEL,grave curse: speed,Grave Curse: Speed,1
+Morrowind.esm,SPEL,dread curse: speed,Dread Curse: Speed,1
+Morrowind.esm,SPEL,clench,Clench,1
+Morrowind.esm,SPEL,curse spell points,Curse Spell Points,1
+Morrowind.esm,SPEL,grave curse: spell points,Grave Curse: Magicka,1
+Morrowind.esm,SPEL,dread curse: spell points,Dread Curse: Spell Points,1
+Morrowind.esm,SPEL,soulpinch,Soulpinch,1
+Morrowind.esm,SPEL,ash curse: spell points,Ash Curse: Spell Points,2
+Morrowind.esm,SPEL,curse strength,Curse Strength,1
+Morrowind.esm,SPEL,grave curse: strength,Grave Curse: Strength,1
+Morrowind.esm,SPEL,dread curse: strength,Dread Curse: Strength,1
+Morrowind.esm,SPEL,curse willpower,Curse Willpower,1
+Morrowind.esm,SPEL,grave curse: willpower,Grave Curse: Willpower,1
+Morrowind.esm,SPEL,dread curse: willpower,Dread Curse: Willpower,1
+Morrowind.esm,SPEL,woe,Woe,1
+Morrowind.esm,SPEL,armor eater,Armor Eater,1
+Morrowind.esm,SPEL,disintegrate armor,Disintegrate Armor,1
+Morrowind.esm,SPEL,weapon eater,Weapon Eater,1
+Morrowind.esm,SPEL,disintegrate weapon,Disintegrate Weapon,1
+Morrowind.esm,SPEL,clumsy touch,Clumsy Touch,1
+Morrowind.esm,SPEL,clumsiness,Clumsiness,1
+Morrowind.esm,SPEL,wild clumsiness,Wild Clumsiness,1
+Morrowind.esm,SPEL,straining touch,Straining Touch,1
+Morrowind.esm,SPEL,strain,Strain,1
+Morrowind.esm,SPEL,wild strain,Wild Strain,1
+Morrowind.esm,SPEL,exhausting touch,Exhausting Touch,1
+Morrowind.esm,SPEL,exhaustion,Exhaustion,1
+Morrowind.esm,SPEL,hand of sleep,Hand of Sleep,1
+Morrowind.esm,SPEL,ordeal of st. olms,Ordeal of St. Olms,1
+Morrowind.esm,SPEL,sleep,Sleep,1
+Morrowind.esm,SPEL,wild exhaustion,Wild Exhaustion,1
+Morrowind.esm,SPEL,wearying touch,Wearying Touch,1
+Morrowind.esm,SPEL,weariness,Weariness,1
+Morrowind.esm,SPEL,hand of decay,Hand of Decay,1
+Morrowind.esm,SPEL,sphere of negation,Sphere of Negation,1
+Morrowind.esm,SPEL,wild weeping wound,Wild Weeping Wound,1
+Morrowind.esm,SPEL,wounding touch,Wounding Touch,1
+Morrowind.esm,SPEL,weeping wound,Weeping Wound,1
+Morrowind.esm,SPEL,wizard's fire,Wizard's Fire,1
+Morrowind.esm,SPEL,wound,Wound,1
+Morrowind.esm,SPEL,distracting touch,Distracting Touch,1
+Morrowind.esm,SPEL,distraction,Distraction,1
+Morrowind.esm,SPEL,wild distraction,Wild Distraction,1
+Morrowind.esm,SPEL,scourge blade,Scourge Blade,2
+Morrowind.esm,SPEL,misfortunate touch,Misfortunate Touch,1
+Morrowind.esm,SPEL,misfortune,Misfortune,1
+Morrowind.esm,SPEL,wild misfortune,Wild Misfortune,1
+Morrowind.esm,SPEL,spite touch,Spite Touch,1
+Morrowind.esm,SPEL,spite,Spite,1
+Morrowind.esm,SPEL,wild spite,Wild Spite,1
+Morrowind.esm,SPEL,drain enchant,Drain Enchant,1
+Morrowind.esm,SPEL,drain destruction,Drain Destruction,1
+Morrowind.esm,SPEL,drain alteration,Drain Alteration,1
+Morrowind.esm,SPEL,drain illusion,Drain Illusion,1
+Morrowind.esm,SPEL,drain conjuration,Drain Conjuration,1
+Morrowind.esm,SPEL,drain mysticism,Drain Mysticism,1
+Morrowind.esm,SPEL,drain restoration,Drain Restoration,1
+Morrowind.esm,SPEL,drain alchemy,Drain Alchemy,1
+Morrowind.esm,SPEL,drain unarmored,Drain Unarmored,1
+Morrowind.esm,SPEL,drain block,Drain Block,1
+Morrowind.esm,SPEL,drain armorer,Drain Armorer,1
+Morrowind.esm,SPEL,drain medium armor,Drain Medium Armor,1
+Morrowind.esm,SPEL,drain heavy armor,Drain Heavy Armor,1
+Morrowind.esm,SPEL,drain blunt weapon,Drain Blunt Weapon,1
+Morrowind.esm,SPEL,drain long blade,Drain Long Blade,1
+Morrowind.esm,SPEL,drain axe,Drain Axe,1
+Morrowind.esm,SPEL,drain spear,Drain Spear,1
+Morrowind.esm,SPEL,drain athletics,Drain Athletics,1
+Morrowind.esm,SPEL,drain security,Drain Security,1
+Morrowind.esm,SPEL,drain sneak,Drain Sneak,1
+Morrowind.esm,SPEL,drain acrobatics,Drain Acrobatics,1
+Morrowind.esm,SPEL,drain light armor,Drain Light Armor,1
+Morrowind.esm,SPEL,drain short blade,Drain Short Blade,1
+Morrowind.esm,SPEL,drain marksman,Drain Marksman,1
+Morrowind.esm,SPEL,drain mercantile,Drain Mercantile,1
+Morrowind.esm,SPEL,drain speechcraft,Drain Speechcraft,1
+Morrowind.esm,SPEL,drain hand-to-hand,Drain Hand-to-Hand,1
+Morrowind.esm,SPEL,touchdrain enchant,TouchDrain Enchant,1
+Morrowind.esm,SPEL,touchdrain destruction,TouchDrain Destruction,1
+Morrowind.esm,SPEL,touchdrain alteration,TouchDrain Alteration,1
+Morrowind.esm,SPEL,touchdrain illusion,TouchDrain Illusion,1
+Morrowind.esm,SPEL,touchdrain conjuration,TouchDrain Conjuration,1
+Morrowind.esm,SPEL,touchdrain mysticism,TouchDrain Mysticism,1
+Morrowind.esm,SPEL,touchdrain restoration,TouchDrain Restoration,1
+Morrowind.esm,SPEL,touchdrain alchemy,TouchDrain Alchemy,1
+Morrowind.esm,SPEL,touchdrain unarmored,TouchDrain Unarmored,1
+Morrowind.esm,SPEL,touchdrain block,TouchDrain Block,1
+Morrowind.esm,SPEL,touchdrain armorer,TouchDrain Armorer,1
+Morrowind.esm,SPEL,touchdrain light armor,TouchDrain Light Armor,1
+Morrowind.esm,SPEL,touchdrain medium armor,TouchDrain Medium Armor,1
+Morrowind.esm,SPEL,touchdrain heavy armor,TouchDrain Heavy Armor,1
+Morrowind.esm,SPEL,touchdrain blunt weapon,TouchDrain Blunt Weapon,1
+Morrowind.esm,SPEL,touchdrain long blade,TouchDrain Long Blade,1
+Morrowind.esm,SPEL,touchdrain axe,TouchDrain Axe,1
+Morrowind.esm,SPEL,touchdrain spear,TouchDrain Spear,1
+Morrowind.esm,SPEL,touchdrain athletics,TouchDrain Athletics,1
+Morrowind.esm,SPEL,touchdrain security,TouchDrain Security,1
+Morrowind.esm,SPEL,touchdrain sneak,TouchDrain Sneak,1
+Morrowind.esm,SPEL,touchdrain acrobatics,TouchDrain Acrobatics,1
+Morrowind.esm,SPEL,touchdrain short blade,TouchDrain Short Blade,1
+Morrowind.esm,SPEL,touchdrain marksman,TouchDrain Marksman,1
+Morrowind.esm,SPEL,touchdrain mercantile,TouchDrain Mercantile,1
+Morrowind.esm,SPEL,touchdrain speechcraft,TouchDrain Speechcraft,1
+Morrowind.esm,SPEL,touchdrain hand to hand,TouchDrain Hand to Hand,1
+Morrowind.esm,SPEL,torpor touch,Torpor Touch,1
+Morrowind.esm,SPEL,torpor,Torpor,1
+Morrowind.esm,SPEL,wild torpor,Wild Torpor,1
+Morrowind.esm,SPEL,flay spirit,Flay Spirit,1
+Morrowind.esm,SPEL,flay spirit [ranged],Flay Spirit [Ranged],1
+Morrowind.esm,SPEL,gash spirit,Gash Spirit,1
+Morrowind.esm,SPEL,gash spirit [ranged],Gash Spirit [Ranged],1
+Morrowind.esm,SPEL,magicka leech,Magicka Leech,1
+Morrowind.esm,SPEL,spell drain,Spell Drain,1
+Morrowind.esm,SPEL,wild flay spirit,Wild Flay Spirit,1
+Morrowind.esm,SPEL,strength leech,Strength Leech,1
+Morrowind.esm,SPEL,wild weakness,Wild Weakness,1
+Morrowind.esm,SPEL,weakening touch,Weakening Touch,1
+Morrowind.esm,SPEL,weakness,Weakness,1
+Morrowind.esm,SPEL,tempting touch,Tempting Touch,1
+Morrowind.esm,SPEL,temptation,Temptation,1
+Morrowind.esm,SPEL,wild temptation,Wild Temptation,1
+Morrowind.esm,SPEL,burning touch,Burning Touch,1
+Morrowind.esm,SPEL,fire storm,Fire Storm,1
+Morrowind.esm,SPEL,fireball,Fireball,1
+Morrowind.esm,SPEL,god's fire,God's Fire,1
+Morrowind.esm,SPEL,firebloom,Firebloom,1
+Morrowind.esm,SPEL,cruel firebloom,Cruel Firebloom,1
+Morrowind.esm,SPEL,fire bite,Fire Bite,1
+Morrowind.esm,SPEL,flame,Flame,1
+Morrowind.esm,SPEL,flamebolt,Flamebolt,1
+Morrowind.esm,SPEL,freezing touch,Freezing Touch,1
+Morrowind.esm,SPEL,frostbite,Frostbite,1
+Morrowind.esm,SPEL,frostball,Frostball,1
+Morrowind.esm,SPEL,frostbloom,Frostbloom,1
+Morrowind.esm,SPEL,shockbloom,Shockbloom,1
+Morrowind.esm,SPEL,wild shockbloom,Wild Shockbloom,1
+Morrowind.esm,SPEL,shard,Shard,1
+Morrowind.esm,SPEL,deadly poison,Deadly Poison,1
+Morrowind.esm,SPEL,deadly poison [ranged],Deadly Poison [Ranged],1
+Morrowind.esm,SPEL,poison,Poison,1
+Morrowind.esm,SPEL,potent poison,Potent Poison,1
+Morrowind.esm,SPEL,potent poison [ranged],Potent Poison [Ranged],1
+Morrowind.esm,SPEL,alit bite,Alit Bite,1
+Morrowind.esm,SPEL,poisonbloom,Poisonbloom,1
+Morrowind.esm,SPEL,sting,Sting,1
+Morrowind.esm,SPEL,viper,Viper,1
+Morrowind.esm,SPEL,viperbolt,Viperbolt,1
+Morrowind.esm,SPEL,lightning bolt,Lightning Bolt,1
+Morrowind.esm,SPEL,lightning storm,Lightning Storm,1
+Morrowind.esm,SPEL,shockball,Shockball,1
+Morrowind.esm,SPEL,shocking touch,Shocking Touch,1
+Morrowind.esm,SPEL,smite the ungodly,Smite the Ungodly,1
+Morrowind.esm,SPEL,shockbite,Shockbite,1
+Morrowind.esm,SPEL,spark,Spark,1
+Morrowind.esm,SPEL,weakness to blight disease,Weakness to Blight Disease,1
+Morrowind.esm,SPEL,weakness to corpus disease,Weakness to Corpus Disease,1
+Morrowind.esm,SPEL,weakness to common disease,Weakness to Common Disease,1
+Morrowind.esm,SPEL,dire weakness to fire,Dire Weakness to Fire,1
+Morrowind.esm,SPEL,weakness to fire,Weakness to Fire,1
+Morrowind.esm,SPEL,dire weakness to frost,Dire Weakness to Frost,1
+Morrowind.esm,SPEL,weakness to frost,Weakness to Frost,1
+Morrowind.esm,SPEL,dire weakness to magicka,Dire Weakness to Magicka,1
+Morrowind.esm,SPEL,weakness to magicka,Weakness to Magicka,1
+Morrowind.esm,SPEL,dire weakness to poison,Dire Weakness to Poison,1
+Morrowind.esm,SPEL,weakness to poison,Weakness to Poison,1
+Morrowind.esm,SPEL,dire weakness to shock,Dire Weakness to Shock,1
+Morrowind.esm,SPEL,weakness to shock,Weakness to Shock,1
+Morrowind.esm,SPEL,force bolt,Force Bolt,2
+Morrowind.esm,SPEL,wizard rend,Wizard Rend,2
+Morrowind.esm,SPEL,blind,Blind,1
+Morrowind.esm,SPEL,alad's caliginy,Alad's Caliginy,1
+Morrowind.esm,SPEL,erelvam's wild sty,Erelvam's Wild Sty,1
+Morrowind.esm,SPEL,crying eye,Crying Eye,1
+Morrowind.esm,SPEL,soothe the savage beast,Soothe the Savage Beast,1
+Morrowind.esm,SPEL,calming touch,Calming Touch,1
+Morrowind.esm,SPEL,command beast,Command Beast,1
+Morrowind.esm,SPEL,commanding touch,Commanding Touch,1
+Morrowind.esm,SPEL,frenzy beast,Frenzy Beast,1
+Morrowind.esm,SPEL,frenzying touch,Frenzying Touch,1
+Morrowind.esm,SPEL,demoralize beast,Demoralize Beast,1
+Morrowind.esm,SPEL,demoralizing touch,Demoralizing Touch,1
+Morrowind.esm,SPEL,rally beast,Rally Beast,1
+Morrowind.esm,SPEL,rallying touch,Rallying Touch,1
+Morrowind.esm,SPEL,calm creature,Calm Creature,1
+Morrowind.esm,SPEL,calm humanoid,Calm Humanoid,1
+Morrowind.esm,SPEL,command creature,Command Creature,1
+Morrowind.esm,SPEL,command humanoid,Command Humanoid,1
+Morrowind.esm,SPEL,frenzy creature,Frenzy Creature,1
+Morrowind.esm,SPEL,frenzy humanoid,Frenzy Humanoid,1
+Morrowind.esm,SPEL,demoralize creature,Demoralize Creature,1
+Morrowind.esm,SPEL,demoralize humanoid,Demoralize Humanoid,1
+Morrowind.esm,SPEL,rally creature,Rally Creature,1
+Morrowind.esm,SPEL,rally humanoid,Rally Humanoid,1
+Morrowind.esm,SPEL,chameleon,Chameleon,1
+Morrowind.esm,SPEL,shadowmask,Shadowmask,1
+Morrowind.esm,SPEL,golanar's eye-maze,Golanar's Eye-Maze,1
+Morrowind.esm,SPEL,shadow form,Shadow Form,1
+Morrowind.esm,SPEL,charming touch,Charming Touch,1
+Morrowind.esm,SPEL,charm mortal,Charm Mortal,1
+Morrowind.esm,SPEL,brevusa's averted eyes,Brevusa's Averted Eyes,1
+Morrowind.esm,SPEL,invisibility,Invisibility,1
+Morrowind.esm,SPEL,hide,Hide,1
+Morrowind.esm,SPEL,concealment,Concealment,1
+Morrowind.esm,SPEL,light,Light,1
+Morrowind.esm,SPEL,night-eye,Night-Eye,1
+Morrowind.esm,SPEL,spider touch,Spider Touch,1
+Morrowind.esm,SPEL,paralysis,Paralysis,1
+Morrowind.esm,SPEL,medusa's gaze,Medusa's Gaze,1
+Morrowind.esm,SPEL,sanctuary,Sanctuary,1
+Morrowind.esm,SPEL,father's hand,Father's Hand,1
+Morrowind.esm,SPEL,sotha's grace,Sotha's Grace,1
+Morrowind.esm,SPEL,far silence,Far Silence,1
+Morrowind.esm,SPEL,silence,Silence,1
+Morrowind.esm,SPEL,noise,Noise,1
+Morrowind.esm,SPEL,cruel noise,Cruel Noise,1
+Morrowind.esm,SPEL,dire noise,Dire Noise,1
+Morrowind.esm,SPEL,earwig,Earwig,1
+Morrowind.esm,SPEL,cruel earwig,Cruel Earwig,1
+Morrowind.esm,SPEL,dire earwig,Dire Earwig,1
+Morrowind.esm,SPEL,wild earwig,Wild Earwig,1
+Morrowind.esm,SPEL,almsivi intervention,Almsivi Intervention,1
+Morrowind.esm,SPEL,detect enchantment,Detect Enchantment,1
+Morrowind.esm,SPEL,tevral's hawkshaw,Tevral's Hawkshaw,1
+Morrowind.esm,SPEL,purge magic,Purge Magic,1
+Morrowind.esm,SPEL,self dispel,Self Dispel,1
+Morrowind.esm,SPEL,touch dispel,Touch Dispel,1
+Morrowind.esm,SPEL,almalexia's grace,Almalexia's Grace,1
+Morrowind.esm,SPEL,divine intervention,Divine Intervention,1
+Morrowind.esm,SPEL,mark,Mark,1
+Morrowind.esm,SPEL,recall,Recall,1
+Morrowind.esm,SPEL,reflect,Reflect,1
+Morrowind.esm,SPEL,llivam's reversal,Llivam's Reversal,1
+Morrowind.esm,SPEL,strong reflect,Strong Reflect,1
+Morrowind.esm,SPEL,wild reflect,Wild Reflect,1
+Morrowind.esm,SPEL,sotha's mirror,Sotha's Mirror,1
+Morrowind.esm,SPEL,soul trap,Soul Trap,1
+Morrowind.esm,SPEL,weak spelldrinker,Weak Spelldrinker,1
+Morrowind.esm,SPEL,tranasa's spelltrap,Tranasa's Spelltrap,1
+Morrowind.esm,SPEL,strong spelldrinker,Strong Spelldrinker,1
+Morrowind.esm,SPEL,wild spelldrinker,Wild Spelldrinker,1
+Morrowind.esm,SPEL,vivec's feast,Vivec's Feast,1
+Morrowind.esm,SPEL,spell absorption,Spell Absorption,1
+Morrowind.esm,SPEL,telekinesis,Telekinesis,1
+Morrowind.esm,SPEL,shalidor's mirror,Shalidor's Mirror,1
+Morrowind.esm,SPEL,absorb agility,Absorb Agility,1
+Morrowind.esm,SPEL,absorb agility [ranged],Absorb Agility [Ranged],1
+Morrowind.esm,SPEL,absorb endurance,Absorb Endurance,1
+Morrowind.esm,SPEL,absorb endurance [ranged],Absorb Endurance [Ranged],1
+Morrowind.esm,SPEL,absorb fatigue,Absorb Fatigue,1
+Morrowind.esm,SPEL,absorb fatigue [ranged],Absorb Fatigue [Ranged],1
+Morrowind.esm,SPEL,energy leech,Energy Leech,1
+Morrowind.esm,SPEL,absorb health,Absorb Health,1
+Morrowind.esm,SPEL,absorb health [ranged],Absorb Health [Ranged],1
+Morrowind.esm,SPEL,vampire's kiss,Vampire's Kiss,2
+Morrowind.esm,SPEL,vampire touch,Vampire Touch,1
+Morrowind.esm,SPEL,righteousness,Righteousness,1
+Morrowind.esm,SPEL,drain blood,Drain Blood,2
+Morrowind.esm,SPEL,absorb intelligence,Absorb Intelligence,1
+Morrowind.esm,SPEL,absorb intelligence [ranged],Absorb Intelligence [Ranged],1
+Morrowind.esm,SPEL,absorb luck,Absorb Luck,1
+Morrowind.esm,SPEL,absorb luck [ranged],Absorb Luck [Ranged],1
+Morrowind.esm,SPEL,absorb personality,Absorb Personality,1
+Morrowind.esm,SPEL,absorb personality [ranged],Absorb Personality [Ranged],1
+Morrowind.esm,SPEL,absorb speed,Absorb Speed,1
+Morrowind.esm,SPEL,absorb speed [ranged],Absorb Speed [Ranged],1
+Morrowind.esm,SPEL,absorb spell points,Absorb Spell Points,1
+Morrowind.esm,SPEL,absorb spell points [ranged],Absorb Spell Points [Ranged],1
+Morrowind.esm,SPEL,absorb strength,Absorb Strength,1
+Morrowind.esm,SPEL,absorb strength [ranged],Absorb Strength [Ranged],1
+Morrowind.esm,SPEL,absorb willpower,Absorb Willpower,1
+Morrowind.esm,SPEL,absorb willpower [ranged],Absorb Willpower [Ranged],1
+Morrowind.esm,SPEL,red despair,Red Despair,1
+Morrowind.esm,SPEL,crimson despair,Crimson Despair,1
+Morrowind.esm,SPEL,blood despair,Blood Despair,1
+Morrowind.esm,SPEL,vivec's tears,Vivec's Tears,1
+Morrowind.esm,SPEL,cure common disease,Cure Common Disease,1
+Morrowind.esm,SPEL,rilm's cure,Rilm's Cure,1
+Morrowind.esm,SPEL,rilm's gift,Rilm's Gift,2
+Morrowind.esm,SPEL,cure corpus disease,Cure Corpus Disease,1
+Morrowind.esm,SPEL,free action,Free Action,1
+Morrowind.esm,SPEL,balyna's antidote,Balyna's Antidote,1
+Morrowind.esm,SPEL,cure poison,Cure Poison,1
+Morrowind.esm,SPEL,seryn's gift,Seryn's Gift,1
+Morrowind.esm,SPEL,resist fire,Resist Fire,1
+Morrowind.esm,SPEL,resist cold,Resist Cold,1
+Morrowind.esm,SPEL,resist poison,Resist Poison,1
+Morrowind.esm,SPEL,resist shock,Resist Shock,1
+Morrowind.esm,SPEL,fortify acrobatics skill,Fortify Acrobatics Skill,1
+Morrowind.esm,SPEL,fortify alchemy skill,Fortify Alchemy Skill,1
+Morrowind.esm,SPEL,fortify alteration skill,Fortify Alteration Skill,1
+Morrowind.esm,SPEL,fortify armorer skill,Fortify Armorer Skill,1
+Morrowind.esm,SPEL,fortify athletics skill,Fortify Athletics Skill,1
+Morrowind.esm,SPEL,fortify axe skill,Fortify Axe Skill,1
+Morrowind.esm,SPEL,fortify block skill,Fortify Block Skill,1
+Morrowind.esm,SPEL,fortify blunt weapons skill,Fortify Blunt Weapons Skill,1
+Morrowind.esm,SPEL,fortify conjuration skill,Fortify Conjuration Skill,1
+Morrowind.esm,SPEL,fortify destruction skill,Fortify Destruction Skill,1
+Morrowind.esm,SPEL,fortify enchant skill,Fortify Enchant Skill,1
+Morrowind.esm,SPEL,fortify hand to hand skill,Fortify Hand to Hand Skill,1
+Morrowind.esm,SPEL,fortify heavy armor skill,Fortify Heavy Armor Skill,1
+Morrowind.esm,SPEL,fortify illusion skill,Fortify Illusion Skill,1
+Morrowind.esm,SPEL,fortify light armor skill,Fortify Light Armor Skill,1
+Morrowind.esm,SPEL,fortify unarmored skill,Fortify Unarmored Skill,1
+Morrowind.esm,SPEL,fortify long blade skill,Fortify Long Blade Skill,1
+Morrowind.esm,SPEL,fortify marksman skill,Fortify Marksman Skill,1
+Morrowind.esm,SPEL,fortify medium armor skill,Fortify Medium Armor Skill,1
+Morrowind.esm,SPEL,fortify mercantile skill,Fortify Mercantile Skill,1
+Morrowind.esm,SPEL,fortify mysticism skill,Fortify Mysticism Skill,1
+Morrowind.esm,SPEL,fortify restoration skill,Fortify Restoration Skill,1
+Morrowind.esm,SPEL,fortify security skill,Fortify Security Skill,1
+Morrowind.esm,SPEL,fortify short blade skill,Fortify Short Blade Skill,1
+Morrowind.esm,SPEL,fortify sneak skill,Fortify Sneak Skill,1
+Morrowind.esm,SPEL,fortify spear skill,Fortify Spear Skill,1
+Morrowind.esm,SPEL,fortify speechcraft skill,Fortify Speechcraft Skill,1
+Morrowind.esm,SPEL,shrine speechcraft skill,Shrine Speechcraft Skill,1
+Morrowind.esm,SPEL,shrine acrobatics skill,Shrine Acrobatics Skill,1
+Morrowind.esm,SPEL,shrine alchemy skill,Shrine Alchemy Skill,1
+Morrowind.esm,SPEL,shrine alteration skill,Shrine Alteration Skill,1
+Morrowind.esm,SPEL,shrine armorer skill,Shrine Armorer Skill,1
+Morrowind.esm,SPEL,shrine athletics skill,Shrine Athletics Skill,1
+Morrowind.esm,SPEL,shrine axe skill,Shrine Axe Skill,1
+Morrowind.esm,SPEL,shrine block skill,Shrine Block Skill,1
+Morrowind.esm,SPEL,shrine blunt weapon skill,Shrine Blunt Weapon Skill,1
+Morrowind.esm,SPEL,shrine conjuration skill,Shrine Conjuration Skill,1
+Morrowind.esm,SPEL,shrine destruction skill,Shrine Destruction Skill,1
+Morrowind.esm,SPEL,shrine enchant skill,Shrine Enchant Skill,1
+Morrowind.esm,SPEL,shrine hand to hand skill,Shrine Hand to Hand Skill,1
+Morrowind.esm,SPEL,shrine heavy armor skill,Shrine Heavy Armor Skill,1
+Morrowind.esm,SPEL,shrine illusion skill,Shrine Illusion Skill,1
+Morrowind.esm,SPEL,shrine light armor skill,Shrine Light Armor Skill,1
+Morrowind.esm,SPEL,shrine long blade skill,Shrine Long Blade Skill,1
+Morrowind.esm,SPEL,shrine marksman skill,Shrine Marksman Skill,1
+Morrowind.esm,SPEL,shrine medium armor skill,Shrine Medium Armor Skill,1
+Morrowind.esm,SPEL,shrine mercantile skill,Shrine Mercantile Skill,1
+Morrowind.esm,SPEL,shrine mysticism skill,Shrine Mysticism Skill,1
+Morrowind.esm,SPEL,shrine restoration skill,Shrine Restoration Skill,1
+Morrowind.esm,SPEL,shrine security skill,Shrine Security Skill,1
+Morrowind.esm,SPEL,shrine short blade skill,Shrine Short Blade Skill,1
+Morrowind.esm,SPEL,shrine sneak skill,Shrine Sneak Skill,1
+Morrowind.esm,SPEL,shrine spear skill,Shrine Spear Skill,1
+Morrowind.esm,SPEL,shrine unarmored skill,Shrine Unarmored Skill,1
+Morrowind.esm,SPEL,imperial unarmored skill,Imperial Unarmored Skill,1
+Morrowind.esm,SPEL,imperial acrobatics skill,Imperial Acrobatics Skill,1
+Morrowind.esm,SPEL,imperial alchemy skill,Imperial Alchemy Skill,1
+Morrowind.esm,SPEL,imperial alteration skill,Imperial Alteration Skill,1
+Morrowind.esm,SPEL,imperial armorer skill,Imperial Armorer Skill,1
+Morrowind.esm,SPEL,imperial athletics skill,Imperial Athletics Skill,1
+Morrowind.esm,SPEL,imperial axe skill,Imperial Axe Skill,1
+Morrowind.esm,SPEL,imperial block skill,Imperial Block Skill,1
+Morrowind.esm,SPEL,imperial blunt weapon skill,Imperial Blunt Weapon Skill,1
+Morrowind.esm,SPEL,imperial conjuration skill,Imperial Conjuration Skill,1
+Morrowind.esm,SPEL,imperial destruction skill,Imperial Destruction Skill,1
+Morrowind.esm,SPEL,imperial enchant skill,Imperial Enchant Skill,1
+Morrowind.esm,SPEL,imperial hand to hand skill,Imperial Hand to Hand Skill,1
+Morrowind.esm,SPEL,imperial heavy armor skill,Imperial Heavy Armor Skill,1
+Morrowind.esm,SPEL,imperial illusion skill,Imperial Illusion Skill,1
+Morrowind.esm,SPEL,imperial light armor skill,Imperial Light Armor Skill,1
+Morrowind.esm,SPEL,imperial long blade skill,Imperial Long Blade Skill,1
+Morrowind.esm,SPEL,imperial marksman skill,Imperial Marksman Skill,1
+Morrowind.esm,SPEL,imperial medium armor skill,Imperial Medium Armor Skill,1
+Morrowind.esm,SPEL,imperial mercantile skill,Imperial Mercantile Skill,1
+Morrowind.esm,SPEL,imperial mysticism skill,Imperial Mysticism Skill,1
+Morrowind.esm,SPEL,imperial restoration skill,Imperial Restoration Skill,1
+Morrowind.esm,SPEL,imperial security skill,Imperial Security Skill,1
+Morrowind.esm,SPEL,imperial short blade skill,Imperial Short Blade Skill,1
+Morrowind.esm,SPEL,imperial sneak skill,Imperial Sneak Skill,1
+Morrowind.esm,SPEL,imperial spear skill,Imperial Spear Skill,1
+Morrowind.esm,SPEL,imperial speechcraft skill,Imperial Speechcraft Skill,1
+Morrowind.esm,SPEL,saguine leaping,Saguine Leaping,1
+Morrowind.esm,SPEL,assured leaping,Assured Leaping,1
+Morrowind.esm,SPEL,masterful leaping,Masterful Leaping,1
+Morrowind.esm,SPEL,surpassing leaping,Surpassing Leaping,1
+Morrowind.esm,SPEL,nimbleness,Nimbleness,1
+Morrowind.esm,SPEL,assured sublime wisdom,Assured Sublime Wisdom,1
+Morrowind.esm,SPEL,masterful sublime wisdom,Masterful Sublime Wisdom,1
+Morrowind.esm,SPEL,surpassing sublime wisdom,Surpassing Sublime Wisdom,1
+Morrowind.esm,SPEL,assured golden wisdom,Assured Golden Wisdom,1
+Morrowind.esm,SPEL,masterful golden wisdom,Masterful Golden Wisdom,1
+Morrowind.esm,SPEL,surpassing golden wisdom,Surpassing Golden Wisdom,1
+Morrowind.esm,SPEL,assured martial craft,Assured Martial Craft,1
+Morrowind.esm,SPEL,masterful martial craft,Masterful Martial Craft,1
+Morrowind.esm,SPEL,surpassing martial craft,Surpassing Martial Craft,1
+Morrowind.esm,SPEL,assured fleetness,Assured Fleetness,1
+Morrowind.esm,SPEL,masterful fleetness,Masterful Fleetness,1
+Morrowind.esm,SPEL,surpassing fleetness,Surpassing Fleetness,1
+Morrowind.esm,SPEL,assured deep biting,Assured Deep Biting,1
+Morrowind.esm,SPEL,masterful deep biting,Masterful Deep Biting,1
+Morrowind.esm,SPEL,surpassing deep biting,Surpassing Deep Biting,1
+Morrowind.esm,SPEL,hand of the hart-king,Hand of the Hart-King,1
+Morrowind.esm,SPEL,assured denial,Assured Denial,1
+Morrowind.esm,SPEL,masterful denial,Masterful Denial,1
+Morrowind.esm,SPEL,surpassing denial,Surpassing Denial,1
+Morrowind.esm,SPEL,assured smiting,Assured Smiting,1
+Morrowind.esm,SPEL,masterful smiting,Masterful Smiting,1
+Morrowind.esm,SPEL,surpassing smiting,Surpassing Smiting,1
+Morrowind.esm,SPEL,assured transcendant wisdom,Assured Transcendant Wisdom,1
+Morrowind.esm,SPEL,masterful transcendant wisdom,Masterful Transcendant Wisdom,1
+Morrowind.esm,SPEL,surpassing transcendant wisdom,Surpassing Transcendant Wisdom,1
+Morrowind.esm,SPEL,assured red wisdom,Assured Red Wisdom,1
+Morrowind.esm,SPEL,masteful red wisdom,Masterful Red Wisdom,1
+Morrowind.esm,SPEL,surpassing red wisdom,Surpassing Red Wisdom,1
+Morrowind.esm,SPEL,assured transfiguring wisdom,Assured Transfiguring Wisdom,1
+Morrowind.esm,SPEL,masterful transfiguring wisdom,Masterful Transfiguring Wisdom,1
+Morrowind.esm,SPEL,surpassing transfiguring wisdom,Surpassing Transfiguring Wisdom,1
+Morrowind.esm,SPEL,fortitude,Fortitude,1
+Morrowind.esm,SPEL,lady's grace,Lady's Grace,1
+Morrowind.esm,SPEL,vigor,Vigor,1
+Morrowind.esm,SPEL,reman's girdle,Reman's Girdle,1
+Morrowind.esm,SPEL,spirit of nerevar,Spirit of Nerevar,1
+Morrowind.esm,SPEL,assured horny fist,Assured Horny Fist,1
+Morrowind.esm,SPEL,masterful horny fist,Masterful Horny Fist,1
+Morrowind.esm,SPEL,surpassing horny fist,Surpassing Horny Fist,1
+Morrowind.esm,SPEL,vitality,Vitality,1
+Morrowind.esm,SPEL,ysmir's cough,Ysmir's Cough,1
+Morrowind.esm,SPEL,roris's bloom,Roris's Bloom,1
+Morrowind.esm,SPEL,nibenay's wit,Nibenay's Wit,1
+Morrowind.esm,SPEL,blood gift,Blood Gift,1
+Morrowind.esm,SPEL,assured stolid armor,Assured Stolid Armor,1
+Morrowind.esm,SPEL,masteful stolid armor,Masterful Stolid Armor,1
+Morrowind.esm,SPEL,surpassing stolid armor,Surpassing Stolid Armor,1
+Morrowind.esm,SPEL,assured silver wisdom,Assured Silver Wisdom,1
+Morrowind.esm,SPEL,masterful silver wisdom,Masterful Silver Wisdom,1
+Morrowind.esm,SPEL,surpassing silver wisdom,Surpassing Silver Wisdom,1
+Morrowind.esm,SPEL,wisdom,Wisdom,1
+Morrowind.esm,SPEL,assured nimble armor,Assured Nimble Armor,1
+Morrowind.esm,SPEL,masterful nimble armor,Masterful Nimble Armor,1
+Morrowind.esm,SPEL,surpassing nimble armor,Surpassing Nimble Armor,1
+Morrowind.esm,SPEL,the eight gifts,The Eight Gifts,8
+Morrowind.esm,SPEL,assured hewing,Assured Hewing,1
+Morrowind.esm,SPEL,masterful hewing,Masterful Hewing,1
+Morrowind.esm,SPEL,surpassing hewing,Surpassing Hewing,1
+Morrowind.esm,SPEL,wulfharth’s cups,Wulfharth’s Cups,1
+Morrowind.esm,SPEL,jack of trades,Jack of Trades,1
+Morrowind.esm,SPEL,vivec's mystery,Vivec's Mystery,1
+Morrowind.esm,SPEL,assured sureflight,Assured Sureflight,1
+Morrowind.esm,SPEL,masterful sureflight,Masterful Sureflight,1
+Morrowind.esm,SPEL,surpassing sunlight,Surpassing Sunlight,1
+Morrowind.esm,SPEL,surpassing sureflight,Surpassing Sunlight,1
+Morrowind.esm,SPEL,assured balanced armor,Assured Balanced Armor,1
+Morrowind.esm,SPEL,masterful balanced armor,Masterful Balanced Armor,1
+Morrowind.esm,SPEL,surpassing balanced armor,Surpassing Balanced Armor,1
+Morrowind.esm,SPEL,assured enterprise,Assured Enterprise,1
+Morrowind.esm,SPEL,masterful enterprise,Masterful Enterprise,1
+Morrowind.esm,SPEL,surpassing enterprise,Surpassing Enterprise,1
+Morrowind.esm,SPEL,assured unseen wisdom,Assured Unseen Wisdom,1
+Morrowind.esm,SPEL,masterful unseen wisdom,Masterful Unseen Wisdom,1
+Morrowind.esm,SPEL,surpassing unseen wisdom,Surpassing Unseen Wisdom,1
+Morrowind.esm,SPEL,charisma,Charisma,1
+Morrowind.esm,SPEL,colovia's grace,Colovia's Grace,1
+Morrowind.esm,SPEL,felms' glory,Felms' Glory,1
+Morrowind.esm,SPEL,assured green wisdom,Assured Green Wisdom,1
+Morrowind.esm,SPEL,masterful green wisdom,Masterful Green Wisdom,1
+Morrowind.esm,SPEL,surpassing green wisdom,Surpassing Green Wisdom,1
+Morrowind.esm,SPEL,assured safekeeping,Assured Safekeeping,1
+Morrowind.esm,SPEL,masterful safekeeping,Masterful Safekeeping,1
+Morrowind.esm,SPEL,surpassing safekeeping,Surpassing Safekeeping,1
+Morrowind.esm,SPEL,assured swiftblade,Assured Swiftblade,1
+Morrowind.esm,SPEL,masterful swiftblade,Masterful Swiftblade,1
+Morrowind.esm,SPEL,surpassing swiftblade,Surpassing Swiftblade,1
+Morrowind.esm,SPEL,assured stalking,Assured Stalking,1
+Morrowind.esm,SPEL,masterful stalking,Masterful Stalking,1
+Morrowind.esm,SPEL,surpassing stalking,Surpassing Stalking,1
+Morrowind.esm,SPEL,assured impaling thrust,Assured Impaling Thrust,1
+Morrowind.esm,SPEL,masterful impaling thrust,Masterful Impaling Thrust,1
+Morrowind.esm,SPEL,surpassing impaling thrust,Surpassing Impaling Thrust,1
+Morrowind.esm,SPEL,assured glib speech,Assured Glib Speech,1
+Morrowind.esm,SPEL,masterful glib speech,Masterful Glib Speech,1
+Morrowind.esm,SPEL,surpassing glib speech,Surpassing Glib Speech,1
+Morrowind.esm,SPEL,feet of notorgo,Feet of Notorgo,1
+Morrowind.esm,SPEL,skylamp's shadow,Skylamp's Shadow,1
+Morrowind.esm,SPEL,soul of sotha sil,Soul of Sotha Sil,1
+Morrowind.esm,SPEL,powerwell,Powerwell,1
+Morrowind.esm,SPEL,orc's strength,Orc Strength,1
+Morrowind.esm,SPEL,the eight wonders,The Eight Wonders,8
+Morrowind.esm,SPEL,assured fluid evasion,Assured Fluid Evasion,1
+Morrowind.esm,SPEL,masterful fluid evasion,Masterful Fluid Evasion,1
+Morrowind.esm,SPEL,surpassing fluid evasion,Surpassing Fluid Evasion,1
+Morrowind.esm,SPEL,iron will,Iron Will,1
+Morrowind.esm,SPEL,the rock of llothis,The Rock of Llothis,1
+Morrowind.esm,SPEL,emperor's blessing,Emperor's Blessing,1
+Morrowind.esm,SPEL,divine aid,Divine Aid,2
+Morrowind.esm,SPEL,the moth-wing mirror,The Moth-Wing Mirror,1
+Morrowind.esm,SPEL,the red diamond,The Red Diamond,2
+Morrowind.esm,SPEL,shield of the armiger,Shield of the Armiger,1
+Morrowind.esm,SPEL,shield of st. delyn,Shield of St. Delyn,1
+Morrowind.esm,SPEL,vivec's mercy,Vivec's Mercy,1
+Morrowind.esm,SPEL,poet's whim,Poet's Whim,1
+Morrowind.esm,SPEL,blightguard,Blightguard,1
+Morrowind.esm,SPEL,great resist common disease,Great Resist Common Disease,1
+Morrowind.esm,SPEL,olms' benediction,Olms' Benediction,1
+Morrowind.esm,SPEL,seryn's blessing,Seryn's Blessing,1
+Morrowind.esm,SPEL,variable resist common disease,Variable Resist Common Disease,1
+Morrowind.esm,SPEL,the dove's promise,The Dove's Promise,1
+Morrowind.esm,SPEL,resist common disease,Resist Common Disease,1
+Morrowind.esm,SPEL,great resist corpus disease,Great Resist Corpus Disease,1
+Morrowind.esm,SPEL,meris's warding,Meris's Warding,1
+Morrowind.esm,SPEL,strong resist corpus disease,Strong Resist Corpus Disease,1
+Morrowind.esm,SPEL,variable resist corpus disease,Variable Resist Corpus Disease,1
+Morrowind.esm,SPEL,resist corpus disease,Resist Corpus Disease,1
+Morrowind.esm,SPEL,great resist fire,Great Resist Fire,1
+Morrowind.esm,SPEL,strong resist fire,Strong Resist Fire,1
+Morrowind.esm,SPEL,flameguard,Flameguard,1
+Morrowind.esm,SPEL,variable resist fire,Variable Resist Fire,1
+Morrowind.esm,SPEL,great resist frost,Great Resist Frost,1
+Morrowind.esm,SPEL,frostguard,Frostguard,1
+Morrowind.esm,SPEL,strong resist frost,Strong Resist Frost,1
+Morrowind.esm,SPEL,variable resist frost,Variable Resist Frost,1
+Morrowind.esm,SPEL,resist frost,Resist Frost,1
+Morrowind.esm,SPEL,great resist magicka,Great Resist Magicka,1
+Morrowind.esm,SPEL,shockguard,Shockguard,1
+Morrowind.esm,SPEL,strong resist magicka,Strong Resist Magicka,1
+Morrowind.esm,SPEL,variable resist magicka,Variable Resist Magicka,1
+Morrowind.esm,SPEL,resist magicka,Resist Magicka,1
+Morrowind.esm,SPEL,greater resist poison,Greater Resist Poison,1
+Morrowind.esm,SPEL,magickguard,Magickguard,1
+Morrowind.esm,SPEL,strong resist poison,Strong Resist Poison,1
+Morrowind.esm,SPEL,variable resist poison,Variable Resist Poison,1
+Morrowind.esm,SPEL,great resist shock,Great Resist Shock,1
+Morrowind.esm,SPEL,poisonguard,Poisonguard,1
+Morrowind.esm,SPEL,strong resist shock,Strong Resist Shock,1
+Morrowind.esm,SPEL,variable resist shock,Variable Resist Shock,1
+Morrowind.esm,SPEL,restore agility,Restore Agility,1
+Morrowind.esm,SPEL,restore endurance,Restore Endurance,1
+Morrowind.esm,SPEL,rest of st. merris,Rest of St. Merris,1
+Morrowind.esm,SPEL,stamina,Stamina,1
+Morrowind.esm,SPEL,balyna's efficacious balm,Balyna's Efficacious Balm,1
+Morrowind.esm,SPEL,balyna's perfect balm,Balyna's Perfect Balm,1
+Morrowind.esm,SPEL,balyna's soothing balm,Balyna's Soothing Balm,1
+Morrowind.esm,SPEL,great heal companion,Great Heal Companion,1
+Morrowind.esm,SPEL,regenerate,Regenerate,1
+Morrowind.esm,SPEL,rapid regenerate,Rapid Regenerate,1
+Morrowind.esm,SPEL,strong heal companion,Strong Heal Companion,1
+Morrowind.esm,SPEL,troll's blood,Troll's Blood,1
+Morrowind.esm,SPEL,veloth's benison,Veloth's Benison,1
+Morrowind.esm,SPEL,veloth's gift,Veloth's Gift,1
+Morrowind.esm,SPEL,veloth's grace,Veloth's Grace,1
+Morrowind.esm,SPEL,heal companion,Heal Companion,1
+Morrowind.esm,SPEL,mother's kiss,Mother's Kiss,1
+Morrowind.esm,SPEL,restore intelligence,Restore Intelligence,1
+Morrowind.esm,SPEL,restore luck,Restore Luck,1
+Morrowind.esm,SPEL,restore personality,Restore Personality,1
+Morrowind.esm,SPEL,restore speed,Restore Speed,1
+Morrowind.esm,SPEL,restore strength,Restore Strength,1
+Morrowind.esm,SPEL,restore willpower,Restore Willpower,1
+Morrowind.esm,SPEL,baleful glower,Baleful Glower,1
+Morrowind.esm,SPEL,eye of talos,Eye of Talos,2
+Morrowind.esm,SPEL,wild fortify acrobatics skill,Wild Fortify Acrobatics Skill,1
+Morrowind.esm,SPEL,wild fortify alchemy skill,Wild Fortify Alchemy Skill,1
+Morrowind.esm,SPEL,wild fortify alteration skill,Wild Fortify Alteration Skill,1
+Morrowind.esm,SPEL,wild fortify armorer skill,Wild Fortify Armorer Skill,1
+Morrowind.esm,SPEL,wild fortify athletics skill,Wild Fortify Athletics Skill,1
+Morrowind.esm,SPEL,wild fortify axe skill,Wild Fortify Axe Skill,1
+Morrowind.esm,SPEL,wild fortify block skill,Wild Fortify Block Skill,1
+Morrowind.esm,SPEL,wild fortify blunt weapon skill,Wild Fortify Blunt Weapon Skill,1
+Morrowind.esm,SPEL,wild fortify conjuration skill,Wild Fortify Conjuration Skill,1
+Morrowind.esm,SPEL,wild fortify destruction skill,Wild Fortify Destruction Skill,1
+Morrowind.esm,SPEL,wild fortify enchant skill,Wild Fortify Enchant Skill,1
+Morrowind.esm,SPEL,wild fortify hand to hand skill,Wild Fortify Hand to Hand Skill,1
+Morrowind.esm,SPEL,wild fortify heavy armor skill,Wild Fortify Heavy Armor Skill,1
+Morrowind.esm,SPEL,wild fortify light armor skill,Wild Fortify Light Armor Skill,1
+Morrowind.esm,SPEL,wild fortify long blade skill,Wild Fortify Long Blade Skill,1
+Morrowind.esm,SPEL,wild fortify marksman skill,Wild Fortify Marksman Skill,1
+Morrowind.esm,SPEL,wild fortify medium armor skill,Wild Fortify Medium Armor Skill,1
+Morrowind.esm,SPEL,wild fortify mercantile skill,Wild Fortify Mercantile Skill,1
+Morrowind.esm,SPEL,wild fortify mysticism skill,Wild Fortify Mysticism Skill,1
+Morrowind.esm,SPEL,wild fortify restoration skill,Wild Fortify Restoration Skill,1
+Morrowind.esm,SPEL,wild fortify security skill,Wild Fortify Security Skill,1
+Morrowind.esm,SPEL,wild fortify short blade skill,Wild Fortify Short Blade Skill,1
+Morrowind.esm,SPEL,wild fortify sneak skill,Wild Fortify Sneak Skill,1
+Morrowind.esm,SPEL,wild fortify spear skill,Wild Fortify Spear Skill,1
+Morrowind.esm,SPEL,wild fortify speechcraft skill,Wild Fortify Speechcraft Skill,1
+Morrowind.esm,SPEL,wild fortify unarmored skill,Wild Fortify Unarmored Skill,1
+Morrowind.esm,SPEL,sanil's murdrum,Sanil's Murdrum,2
+Morrowind.esm,SPEL,slave belt,Slave Belt,1
+Morrowind.esm,SPEL,ash woe blight,Ash Woe Blight,2
+Morrowind.esm,SPEL,black-heart blight,Black-Heart Blight,2
+Morrowind.esm,SPEL,chanthrax blight,Chanthrax Blight,2
+Morrowind.esm,SPEL,ash-chancre,Ash-chancre,1
+Morrowind.esm,SPEL,rattles,Rattles,2
+Morrowind.esm,SPEL,yellow tick,Yellow Tick,2
+Morrowind.esm,SPEL,brown rot,Brown Rot,2
+Morrowind.esm,SPEL,collywobbles,Collywobbles,3
+Morrowind.esm,SPEL,swamp fever,Swamp Fever,2
+Morrowind.esm,SPEL,wither,Wither,2
+Morrowind.esm,SPEL,ataxia,Ataxia,2
+Morrowind.esm,SPEL,droops,Droops,1
+Morrowind.esm,SPEL,rust chancre,Rust Chancre,2
+Morrowind.esm,SPEL,dampworm,Dampworm,1
+Morrowind.esm,SPEL,greenspore,Greenspore,1
+Morrowind.esm,SPEL,serpiginous dementia,Serpiginous dementia,3
+Morrowind.esm,SPEL,chills,Chills,3
+Morrowind.esm,SPEL,witbane,Witbane,1
+Morrowind.esm,SPEL,helljoint,Helljoint,2
+Morrowind.esm,SPEL,rockjoint,Rockjoint,1
+Morrowind.esm,SPEL,orc_beserk,Berserk,4
+Morrowind.esm,SPEL,dispel,Dispel,1
+Morrowind.esm,SPEL,slowfall,Slowfall,1
+Morrowind.esm,SPEL,summon storm atronach,Summon Storm Atronach,1
+Morrowind.esm,SPEL,summon flame atronach,Summon Flame Atronach,1
+Morrowind.esm,SPEL,summon frost atronach,Summon Frost Atronach,1
+Morrowind.esm,SPEL,summon skeletal minion,Summon Skeletal Minion,1
+Morrowind.esm,SPEL,lightning shield,Lightning Shield,1
+Morrowind.esm,SPEL,daedric bite,Daedric Bite,1
+Morrowind.esm,SPEL,daedric intelligence,Daedric Intelligence,1
+Morrowind.esm,SPEL,daedric health,Daedric Health,1
+Morrowind.esm,SPEL,daedric endurance,Daedric Endurance,1
+Morrowind.esm,SPEL,daedric agility,Daedric Agility,1
+Morrowind.esm,SPEL,daedric luck,Daedric Luck,1
+Morrowind.esm,SPEL,daedric personality,Daedric Personality,1
+Morrowind.esm,SPEL,daedric speed,Daedric Speed,1
+Morrowind.esm,SPEL,daedric strength,Daedric Strength,1
+Morrowind.esm,SPEL,daedric willpower,Daedric Willpower,1
+Morrowind.esm,SPEL,daedric fatigue,Daedric Fatigue,1
+Morrowind.esm,SPEL,corprus,Corprus,7
+Morrowind.esm,SPEL,wrath of uthol,Wrath of Uthol,4
+Morrowind.esm,SPEL,hand of uthol,Hand of Uthol,2
+Morrowind.esm,SPEL,god's frost,God's Frost,1
+Morrowind.esm,SPEL,god's spark,God's Spark,1
+Morrowind.esm,SPEL,mirpal_waterwalk,Waterweird,1
+Morrowind.esm,SPEL,lustidrike_cocktail,Lustidrike Cocktail,2
+Morrowind.esm,SPEL,frost bolt,Frost Bolt,1
+Morrowind.esm,SPEL,frost shield,Frost Shield,1
+Morrowind.esm,SPEL,frost storm,Frost Storm,1
+Morrowind.esm,SPEL,frostfist,Frostfist,2
+Morrowind.esm,SPEL,dynamic sublime wisdom,Sanguine Sublime Wisdom,1
+Morrowind.esm,SPEL,dynamic golden wisdom,Sanguine Golden Wisdom,1
+Morrowind.esm,SPEL,dynamic martial craft,Sanguine Martial Craft,1
+Morrowind.esm,SPEL,dynamic fleetness,Sanguine Fleetness,1
+Morrowind.esm,SPEL,dynamic deep biting,Sanguine Deep Biting,1
+Morrowind.esm,SPEL,dynamic denial,Sanguine Denial,1
+Morrowind.esm,SPEL,dynamic smiting,Sanguine Smiting,1
+Morrowind.esm,SPEL,dynamic transcendant wisdom,Sanguine Transcendant Wisdom,1
+Morrowind.esm,SPEL,dynamic red wisdom,Sanguine Red Wisdom,1
+Morrowind.esm,SPEL,dynamic transfiguring wisdom,Sanguine Transfiguring Wisdom,1
+Morrowind.esm,SPEL,dynamic horny fist,Sanguine Horny Fist,1
+Morrowind.esm,SPEL,dynamic stolid armor,Sanguine Stolid Armor,1
+Morrowind.esm,SPEL,dynamic silver wisdom,Sanguine Silver Wisdom,1
+Morrowind.esm,SPEL,dynamic nimble armor,Sanguine Nimble Armor,1
+Morrowind.esm,SPEL,dynamic hewing,Sanguine Hewing,1
+Morrowind.esm,SPEL,dynamic sureflight,Sanguine Sureflight,1
+Morrowind.esm,SPEL,dynamic balanced armor,Sanguine Balanced Armor,1
+Morrowind.esm,SPEL,dynamic enterprise,Sanguine Enterprise,1
+Morrowind.esm,SPEL,dynamic unseen wisdom,Sanguine Unseen Wisdom,1
+Morrowind.esm,SPEL,dynamic green wisdom,Sanguine Green Wisdom,1
+Morrowind.esm,SPEL,dynamic safekeeping,Sanguine Safekeeping,1
+Morrowind.esm,SPEL,dynamic swiftblade,Sanguine Swiftblade,1
+Morrowind.esm,SPEL,dynamic stalking,Sanguine Stalking,1
+Morrowind.esm,SPEL,dynamic impaling thrust,Sanguine Impaling Thrust,1
+Morrowind.esm,SPEL,dynamic glib speech,Sanguine Glib Speech,1
+Morrowind.esm,SPEL,dynamic fluid evasion,Sanguine Fluid Evasion,1
+Morrowind.esm,SPEL,vampire sun damage,Vampirism,3
+Morrowind.esm,SPEL,vampire attributes,Vampirism,3
+Morrowind.esm,SPEL,vampire skills,Vampirism,8
+Morrowind.esm,SPEL,vampire immunities,Vampirism,3
+Morrowind.esm,SPEL,vampire levitate,Vampire Fly,1
+Morrowind.esm,SPEL,vampire quarra specials,Vampirism,4
+Morrowind.esm,SPEL,vampire aundae specials,Vampirism,4
+Morrowind.esm,SPEL,vampire berne specials,Vampirism,4
+Morrowind.esm,SPEL,star-curse,Star-Curse,2
+Morrowind.esm,SPEL,magicka mult bonus_10,Magicka Bonus,1
+Morrowind.esm,SPEL,wombburn,Wombburn,3
+Morrowind.esm,SPEL,mara's gift,Mara's Gift,1
+Morrowind.esm,SPEL,charioteer ability,Charioteer,1
+Morrowind.esm,SPEL,lady's favor,Lady's Favor,1
+Morrowind.esm,SPEL,blood of the north,Blood of the North,1
+Morrowind.esm,SPEL,akaviri danger-sense,Akaviri Danger-sense,1
+Morrowind.esm,SPEL,elfborn ability,Elfborn,2
+Morrowind.esm,SPEL,fay ability,Fay,1
+Morrowind.esm,SPEL,trollkin ability,Trollkin,1
+Morrowind.esm,SPEL,warywrd ability,Warwyrd,1
+Morrowind.esm,SPEL,mooneye ability,Mooneye,1
+Morrowind.esm,SPEL,moonshadow,Moonshadow,1
+Morrowind.esm,SPEL,beggar's nose spell,Beggar's Nose,3
+Morrowind.esm,SPEL,mooncalf ability,Mooncalf,1
+Morrowind.esm,SPEL,tower key,Tower Key,1
+Morrowind.esm,SPEL,lover's kiss,Lover's Kiss,2
+Morrowind.esm,SPEL,resist magicka_25,Resist Magicka,1
+Morrowind.esm,SPEL,sheogorath's blessing,Sheogorath's Blessing,2
+Morrowind.esm,SPEL,ghost ability,Ghost Ability,1
+Morrowind.esm,SPEL,shrine_gnisis_sp,Gnisis Shrine Blessing,3
+Morrowind.esm,SPEL,shrine_ghostgate_sp,Ghostgate Shrine Blessing,2
+Morrowind.esm,SPEL,shrine_koalcave_sp,Koal Cave Blessing,4
+Morrowind.esm,SPEL,shrine_kummu_sp,Fields of Kummu Blessing,1
+Morrowind.esm,SPEL,shrine_palace_sp,Palace Blessings,2
+Morrowind.esm,SPEL,shrine_puzzle_sp,Puzzle Canal Blessings,2
+Morrowind.esm,SPEL,shrine_stopmoon_sp,Stop the Moon Blessings,1
+Morrowind.esm,SPEL,skillmephala_sp,Mephala's Skill,2
+Morrowind.esm,SPEL,shrine_dagonfel_sp,Blessings of the First Corner,1
+Morrowind.esm,SPEL,shrine_aldsotha_sp,Blessings of the Second Corner,3
+Morrowind.esm,SPEL,shrine_balur_sp,Command of the Third Corner,1
+Morrowind.esm,SPEL,shrine_alddaedroth_sp,Blessings of the Fourth Corner,8
+Morrowind.esm,SPEL,wrath of vemyn,Wrath of Vemyn,3
+Morrowind.esm,SPEL,hand of vemyn,Hand of Vemyn,3
+Morrowind.esm,SPEL,wrath of endus,Wrath of Endus,4
+Morrowind.esm,SPEL,hand of endus,Hand of Endus,4
+Morrowind.esm,SPEL,wrath of odros,Wrath of Odros,3
+Morrowind.esm,SPEL,hand of odros,Hand of Odros,3
+Morrowind.esm,SPEL,wrath of tureynul,Wrath of Tureynul,3
+Morrowind.esm,SPEL,hand of tureynul,Hand of Tureynul,3
+Morrowind.esm,SPEL,wrath of gilvoth,Wrath of Gilvoth,4
+Morrowind.esm,SPEL,hand of gilvoth,Hand of Gilvoth,4
+Morrowind.esm,SPEL,wrath of araynys,Wrath of Araynys,4
+Morrowind.esm,SPEL,hand of araynys,Hand of Araynys,4
+Morrowind.esm,SPEL,wrath of dagoth,Wrath of Dagoth,7
+Morrowind.esm,SPEL,hand of dagoth,Hand of Dagoth,8
+Morrowind.esm,SPEL,nchuleftingth_trap_sp,Dire Viper,1
+Morrowind.esm,SPEL,ghost_snake,Ghost Snake,4
+Morrowind.esm,SPEL,dagoth's bosom,Dagoth's Bosom,1
+Morrowind.esm,SPEL,vampire blood aundae,Porphyric Hemophilia,1
+Morrowind.esm,SPEL,vampire blood berne,Porphyric Hemophilia,1
+Morrowind.esm,SPEL,vampire blood quarra,Porphyric Hemophilia,1
+Morrowind.esm,SPEL,witchwither,Witchwither,1
+Morrowind.esm,SPEL,water walking (unique),Water Walking,1
+Morrowind.esm,SPEL,masterful red wisdom,Masterful Red Wisdom,1
+Morrowind.esm,SPEL,masterful stolid armor,Masterful Stolid Armor,1
+Morrowind.esm,SPEL,HealingTouch_SP_uniq,Vivec's Touch,2
+Morrowind.esm,SPEL,immune to normal weapons,Immune to Normal Weapons,1
+Morrowind.esm,SPEL,reflect_60,Reflect,1
+Morrowind.esm,SPEL,Ghost Curse,Ghost Curse,3
+Morrowind.esm,SPEL,resist frost_75,Resist Frost,1
+Morrowind.esm,SPEL,resist shock_75,Resist Shock,1
+Morrowind.esm,SPEL,regenerate [ability],Regenerate,1
+Morrowind.esm,SPEL,chameleon_60,Chameleon,1
+Morrowind.esm,SPEL,weakness frost_60,Weakness to Frost,1
+Morrowind.esm,SPEL,immune to fire,Immune to Fire,1
+Morrowind.esm,SPEL,resist frost_50,Resist Frost,1
+Morrowind.esm,SPEL,immune to shock,Immune to Shock,1
+Morrowind.esm,SPEL,resist fire_75,Resist Fire,1
+Morrowind.esm,SPEL,Ogrul's_Strong_Again,Ogrul's Strong-Again,1
+Morrowind.esm,SPEL,Ogrul's_Staunch_Again,Ogrul's Staunch Again,1
+Morrowind.esm,SPEL,Ogrul's_Quick_Again,Ogrul's Quick Again,1
+Morrowind.esm,SPEL,Ogrul's_Lucky_Again,Ogrul's Lucky Again,1
+Morrowind.esm,SPEL,detect_creature,Detect Creature,1
+Morrowind.esm,SPEL,Swimmer's_Blessing,Swimmer's Blessing,1
+Morrowind.esm,SPEL,shrine_maargan_sp,Maar Gan Shrine,2
+Morrowind.esm,SPEL,blood_rage_unique,Blood Rage,1
+Morrowind.esm,SPEL,shadow weave,Shadow Weave,2
+Morrowind.esm,SPEL,summon hunger,Summon Hunger,1
+Morrowind.esm,SPEL,detect_key,Detect Key,1
+Morrowind.esm,SPEL,reflect_20,Reflect,1
+Morrowind.esm,SPEL,Zenithar_gospel,Zenithar's Gospel,1
+Morrowind.esm,SPEL,Zenithar_blessing,Zenithar's Blessing,1
+Morrowind.esm,SPEL,blindself,Blind,1
+Morrowind.esm,SPEL,cure common disease other,Cure Common Disease on Other,1
+Morrowind.esm,SPEL,Tap Energy,Tap Energy,1
+Morrowind.esm,SPEL,Cure Blight Disease,Cure Blight Disease,1
+Morrowind.esm,SPEL,cure common disease victim,Cure Common Disease Victim,1
+Morrowind.esm,SPEL,Troll Strength,Troll Strength,1
+Morrowind.esm,SPEL,sp_glyphofweakness,Glyph of Weakness,1
+Morrowind.esm,SPEL,ash feast,Ash Feast,1
+Morrowind.esm,SPEL,drain health_fatigue,Life Force,2
+Morrowind.esm,SPEL,poison_powerful,Toxic Cloud,1
+Morrowind.esm,SPEL,suicide_test,suicide,1
+Morrowind.esm,SPEL,sp_nchurdamzsummon,Summon Hrelvesuu,1
+Morrowind.esm,SPEL,sp_ccd,Cure Common Disease,1
+Morrowind.esm,SPEL,vivec's_wrath,Vivec's Wrath,4
+Morrowind.esm,SPEL,trap_poison00,Poison Trap,1
+Morrowind.esm,SPEL,trap_fire00,Fire Trap,1
+Morrowind.esm,SPEL,trap_health00,Lifeforce Trap,1
+Morrowind.esm,SPEL,trap_frost00,Frost Trap,1
+Morrowind.esm,SPEL,trap_paralyze00,Paralysis Trap,1
+Morrowind.esm,SPEL,trap_shock00,Shock Trap,1
+Morrowind.esm,SPEL,trap_silence00,Silence Trap,1
+Morrowind.esm,SPEL,SP_HVaultTrap,Electrical Discharge,1
+Morrowind.esm,SPEL,father ahaz,Father Ahaz,1
+Morrowind.esm,SPEL,sp_rangedheal,Healing Word,1
+Morrowind.esm,SPEL,sp_touchprotect,Warding Touch,1
+Morrowind.esm,SPEL,shrine_sanctus_sp,Sanctus Shrine,2
+Morrowind.esm,SPEL,shrine_mountkand_sp,Mount Kand Shrine,2
+Morrowind.esm,SPEL,scrib_paralysis,Paralysis,1
+Morrowind.esm,SPEL,corprus immunity,Corprus Immunity,1
+Morrowind.esm,SPEL,blight disease immunity,Blight Disease Immunity,1
+Morrowind.esm,SPEL,common disease immunity,Common Disease Immunity,1
+Morrowind.esm,SPEL,cure poison touch,Cure Poison on Touch,1
+Morrowind.esm,SPEL,resist paralysis,Resist Paralysis,1
+Morrowind.esm,SPEL,fire_fathasa_unique,Fire Barrier,1
+Morrowind.esm,SPEL,chameleon_100_unique,Invisibility Curse,1
+Morrowind.esm,SPEL,shalk_firebite,Shalk's Fire Bite,1
+Morrowind.esm,SPEL,seryn's shield,Seryn's Shield,1
+Morrowind.esm,SPEL,rilm's grace,Rilm's Grace,1
+Morrowind.esm,SPEL,veloth's indwelling,Veloth's Indwelling,1
+Morrowind.esm,SPEL,aralor's intervention,Aralor's Intervention,1
+Morrowind.esm,SPEL,vivec's fury,Vivec's Fury,1
+Morrowind.esm,SPEL,vivec's humility,Vivec's Humility,1
+Morrowind.esm,SPEL,Quicksilver,Quicksilver,1
+Morrowind.esm,SPEL,emasculate,Emasculate,1
+Morrowind.esm,SPEL,enervate,Enervate,1
+Morrowind.esm,SPEL,enervating touch,Enervating Touch,1
+Morrowind.esm,SPEL,Frostball_large,Greater Frostball,1
+Morrowind.esm,SPEL,poisonous touch,Poisonous Touch,1
+Morrowind.esm,SPEL,viperbite,Viperbite,1
+Morrowind.esm,SPEL,shock,Shock,1
+Morrowind.esm,SPEL,Fireball_large,Greater Fireball,1
+Morrowind.esm,SPEL,turn of the wheel,Turn of the Wheel,1
+Morrowind.esm,SPEL,enrichment,Enrichment,1
+Morrowind.esm,SPEL,shockball_large,Greater Shockball,1
+Morrowind.esm,SPEL,panacea,Panacea,3
+Morrowind.esm,SPEL,cure_blight_target,Aryon's Blight Cure,1
+Morrowind.esm,SPEL,summon_centurion_unique,Dwemer Animunculi,1
+Morrowind.esm,SPEL,roris' bloom,Roris' Bloom,1
+Morrowind.esm,SPEL,meris' warding,Meris' Warding,1
+Morrowind.esm,SPEL,icarian_flight,Icarian Flight,1
+Morrowind.esm,SPEL,luck_of_the_emperor,Luck of the Emperor,1
+Morrowind.esm,SPEL,shrine_maargan_npc_sp,Maar Gan Blessings,3
+Morrowind.esm,SPEL,water_walk_UNIQUE,M'aiq's Water Walking,1
+Morrowind.esm,SPEL,weakness to corprus disease,Weakness to Corprus Disease,1
+Morrowind.esm,SPEL,cure corprus disease,Cure Corprus Disease,1
+Morrowind.esm,SPEL,great resist corprus disease,Great Resist Corprus Disease,1
+Morrowind.esm,SPEL,strong resist corprus disease,Strong Resist Corprus Disease,1
+Morrowind.esm,SPEL,variable resist corprus disease,Variable Resist Corprus Disease,1
+Morrowind.esm,SPEL,resist corprus disease,Resist Corprus Disease,1
+Morrowind.esm,SPEL,weakness poison_50,Weakness to Poison,1
+Morrowind.esm,SPEL,kwama_poison,Kwama Poison,1
+Morrowind.esm,SPEL,Cure Blight_Self,Cure Blight Disease,1
+Morrowind.esm,SPEL,wulfharth's cups,Wulfharth's Cups,1
+Morrowind.esm,SPEL,dagoth_ur_shield_01,Dagoth Ur Fire,1
+Morrowind.esm,SPEL,dagoth_ur_shield_02,Dagoth Ur Frost,1
+Morrowind.esm,SPEL,dagoth_ur_shield_03,Dagoth Ur Shock,1
+Morrowind.esm,SPEL,dagoth_ur_shield_04,Dagoth Ur Magicka,1
+Morrowind.esm,SPEL,hand of azura,Hand of Dagoth,6
+Morrowind.esm,SPEL,lady's grace shrine,Lady's Grace,1
+Morrowind.esm,SPEL,Vivec_Abilities,Divine Abilities,2
+Morrowind.esm,SPEL,hand of vivec,Hand of Vivec,4
+Morrowind.esm,SPEL,wrath of vivec,Wrath of Vivec,4
+Morrowind.esm,SPEL,shrine_balur2_sp,Blessings of the Third Corner,1
+Morrowind.esm,SPEL,Dratha_Spite,Dratha's Spite,2
+Morrowind.esm,SPEL,Gothren_gout,Gothren's Gout,5
+Morrowind.esm,SPEL,Aryon_rest,Aryon's Rest,2
+Morrowind.esm,SPEL,restore attributes,Restore Attributes,8
+Morrowind.esm,SPEL,Almsivi Restoration,Almsivi Restoration,8
+Morrowind.esm,SPEL,Almsivi Restore Fighter,Almsivi Restore Fighter,8
+Morrowind.esm,SPEL,Almsivi Restore Mage,Almsivi Restore Mage,8
+Morrowind.esm,SPEL,Almsivi Restore Stealth,Almsivi Restore Stealth,8
+Morrowind.esm,SPEL,Almsivi Restore Other,Almsivi Restore Other,3
+Morrowind.esm,SPEL,Restore Fighter,Restore Fighter,8
+Morrowind.esm,SPEL,Restore Mage,Restore Mage,8
+Morrowind.esm,SPEL,Restore Other,Restore Other,3
+Morrowind.esm,SPEL,Restore Stealth,Restore Stealth,8
+Morrowind.esm,ENCH,test magic axe,test magic axe,2
+Morrowind.esm,ENCH,jinkblade of the aegis,jinkblade of the aegis,2
+Morrowind.esm,ENCH,bonebiter,bonebiter,1
+Morrowind.esm,ENCH,blade of heaven,blade of heaven,1
+Morrowind.esm,ENCH,fiend_tanto_enchantment,fiend_tanto_enchantment,2
+Morrowind.esm,ENCH,dire_viper_enchantment,dire_viper_enchantment,1
+Morrowind.esm,ENCH,stroris,stroris,2
+Morrowind.esm,ENCH,levitation,levitation,1
+Morrowind.esm,ENCH,almsivi intervention enchantmen,almsivi intervention enchantmen,1
+Morrowind.esm,ENCH,divine intervention enchantmen,divine intervention enchantmen,1
+Morrowind.esm,ENCH,clutterbane's curse,clutterbane's curse,6
+Morrowind.esm,ENCH,bonebiter_en,bonebiter_en,1
+Morrowind.esm,ENCH,orc strength enchantment,orc strength enchantment,0
+Morrowind.esm,ENCH,rest of st. merris_en,rest of st. merris_en,1
+Morrowind.esm,ENCH,light_en,light_en,1
+Morrowind.esm,ENCH,weariness_en,weariness_en,1
+Morrowind.esm,ENCH,veloth's benison_en,veloth's benison_en,1
+Morrowind.esm,ENCH,feather_en,feather_en,1
+Morrowind.esm,ENCH,vivec's kiss_en,vivec's kiss_en,1
+Morrowind.esm,ENCH,light_ens,light_ens,1
+Morrowind.esm,ENCH,burning touch_en,burning touch_en,1
+Morrowind.esm,ENCH,freezing touch_en,freezing touch_en,1
+Morrowind.esm,ENCH,shocking touch_en,shocking touch_en,1
+Morrowind.esm,ENCH,sting_en,sting_en,1
+Morrowind.esm,ENCH,flame_en,flame_en,1
+Morrowind.esm,ENCH,shard_en,shard_en,1
+Morrowind.esm,ENCH,viper_en,viper_en,1
+Morrowind.esm,ENCH,bound dagger_en,bound dagger_en,1
+Morrowind.esm,ENCH,bound battle-axe_en,bound battle-axe_en,1
+Morrowind.esm,ENCH,bound boots_en,bound boots_en,1
+Morrowind.esm,ENCH,bound cuirass_en,bound cuirass_en,1
+Morrowind.esm,ENCH,bound gauntlets_en,bound gauntlets_en,1
+Morrowind.esm,ENCH,bound helm_en,bound helm_en,1
+Morrowind.esm,ENCH,bound longbow_en,bound longbow_en,1
+Morrowind.esm,ENCH,bound longsword_en,bound longsword_en,1
+Morrowind.esm,ENCH,bound mace_en,bound mace_en,1
+Morrowind.esm,ENCH,bound shield_en,bound shield_en,1
+Morrowind.esm,ENCH,bound spear_en,bound spear_en,1
+Morrowind.esm,ENCH,spark_en,spark_en,1
+Morrowind.esm,ENCH,weakness to fire_en,weakness to fire_en,1
+Morrowind.esm,ENCH,weakness to frost_en,weakness to frost_en,1
+Morrowind.esm,ENCH,weakness to shock_en,weakness to shock_en,1
+Morrowind.esm,ENCH,weakness to poison_en,weakness to poison_en,1
+Morrowind.esm,ENCH,paralysis_en,paralysis_en,1
+Morrowind.esm,ENCH,silence_en,silence_en,1
+Morrowind.esm,ENCH,dispel_en,dispel_en,1
+Morrowind.esm,ENCH,bone guard_en,bone guard_en,1
+Morrowind.esm,ENCH,first barrier_en,first barrier_en,1
+Morrowind.esm,ENCH,red despair_en,red despair_en,1
+Morrowind.esm,ENCH,flameguard_en,flameguard_en,1
+Morrowind.esm,ENCH,frostguard_en,frostguard_en,1
+Morrowind.esm,ENCH,magickguard_en,magickguard_en,1
+Morrowind.esm,ENCH,shockguard_en,shockguard_en,1
+Morrowind.esm,ENCH,poisonguard_en,poisonguard_en,1
+Morrowind.esm,ENCH,cruel flame_en,cruel flame_en,1
+Morrowind.esm,ENCH,cruel firebloom_en,cruel firebloom_en,1
+Morrowind.esm,ENCH,cruel flamebolt_en,cruel flamebolt_en,1
+Morrowind.esm,ENCH,cruel frostbloom_en,cruel frostbloom_en,1
+Morrowind.esm,ENCH,cruel noise_en,cruel noise_en,1
+Morrowind.esm,ENCH,cruel poisonbloom_en,cruel poisonbloom_en,1
+Morrowind.esm,ENCH,cruel shard_en,cruel shard_en,1
+Morrowind.esm,ENCH,cruel shardbolt_en,cruel shardbolt_en,1
+Morrowind.esm,ENCH,cruel shockbloom_en,cruel shockbloom_en,1
+Morrowind.esm,ENCH,cruel spark_en,cruel spark_en,1
+Morrowind.esm,ENCH,cruel sparkbolt_en,cruel sparkbolt_en,1
+Morrowind.esm,ENCH,cruel viper_en,cruel viper_en,1
+Morrowind.esm,ENCH,cruel viperbolt_en,cruel viperbolt_en,1
+Morrowind.esm,ENCH,blind_en,blind_en,1
+Morrowind.esm,ENCH,crying eye_en,crying eye_en,1
+Morrowind.esm,ENCH,chameleon_en,chameleon_en,1
+Morrowind.esm,ENCH,chameleon_enu,chameleon_enu,1
+Morrowind.esm,ENCH,blind_enu,blind_enu,1
+Morrowind.esm,ENCH,tevral's hawkshaw_en,tevral's hawkshaw_en,1
+Morrowind.esm,ENCH,ondusi's open door_en,ondusi's open door_en,1
+Morrowind.esm,ENCH,stumble_en,stumble_en,1
+Morrowind.esm,ENCH,gripes_en,gripes_en,1
+Morrowind.esm,ENCH,fuddle_en,fuddle_en,1
+Morrowind.esm,ENCH,hex_en,hex_en,1
+Morrowind.esm,ENCH,evil eye_en,evil eye_en,1
+Morrowind.esm,ENCH,red despair_enu,red despair_enu,1
+Morrowind.esm,ENCH,clench_en,clench_en,1
+Morrowind.esm,ENCH,woe_en,woe_en,1
+Morrowind.esm,ENCH,distraction_en,distraction_en,1
+Morrowind.esm,ENCH,mother's kiss_en,mother's kiss_en,1
+Morrowind.esm,ENCH,fenrick's doorjam_en,fenrick's doorjam_en,1
+Morrowind.esm,ENCH,sanctuary_en,sanctuary_en,1
+Morrowind.esm,ENCH,second barrier_en,second barrier_en,1
+Morrowind.esm,ENCH,orc's strength_en,orc's strength_en,1
+Morrowind.esm,ENCH,iron will_en,iron will_en,1
+Morrowind.esm,ENCH,nimbleness_en,nimbleness_en,1
+Morrowind.esm,ENCH,feet of notorgo_en,feet of notorgo_en,1
+Morrowind.esm,ENCH,fortitude_en,fortitude_en,1
+Morrowind.esm,ENCH,charisma_en,charisma_en,1
+Morrowind.esm,ENCH,jack of trades_en,jack of trades_en,1
+Morrowind.esm,ENCH,wisdom_en,wisdom_en,1
+Morrowind.esm,ENCH,balyna's soothing balm_en,balyna's soothing balm_en,1
+Morrowind.esm,ENCH,stamina_en,stamina_en,1
+Morrowind.esm,ENCH,lock_en,lock_en,1
+Morrowind.esm,ENCH,open_en,open_en,1
+Morrowind.esm,ENCH,water walking_en,water walking_en,1
+Morrowind.esm,ENCH,levitate_en,levitate_en,1
+Morrowind.esm,ENCH,slowfall_en,slowfall_en,1
+Morrowind.esm,ENCH,divine intervention_en,divine intervention_en,1
+Morrowind.esm,ENCH,almsivi intervention_en,almsivi intervention_en,1
+Morrowind.esm,ENCH,sleep_en,sleep_en,1
+Morrowind.esm,ENCH,fleabite_en,fleabite_en,1
+Morrowind.esm,ENCH,flamebolt_en,flamebolt_en,1
+Morrowind.esm,ENCH,flame_enu,flame_enu,1
+Morrowind.esm,ENCH,flamebolt_enu,flamebolt_enu,1
+Morrowind.esm,ENCH,shard_enu,shard_enu,1
+Morrowind.esm,ENCH,shardbolt_en,shardbolt_en,1
+Morrowind.esm,ENCH,spark_enu,spark_enu,1
+Morrowind.esm,ENCH,sparkbolt_en,sparkbolt_en,1
+Morrowind.esm,ENCH,viper_enu,viper_enu,1
+Morrowind.esm,ENCH,viperbolt_en,viperbolt_en,1
+Morrowind.esm,ENCH,curse willpower_en,curse willpower_en,1
+Morrowind.esm,ENCH,curse endurance_en,curse endurance_en,1
+Morrowind.esm,ENCH,curse personality_en,curse personality_en,1
+Morrowind.esm,ENCH,sanguine horny fist_en,sanguine horny fist_en,1
+Morrowind.esm,ENCH,fire bite_en,fire bite_en,1
+Morrowind.esm,ENCH,sparkbolt_enu,sparkbolt_enu,1
+Morrowind.esm,ENCH,dire flame_en,dire flame_en,1
+Morrowind.esm,ENCH,dire shard_en,dire shard_en,1
+Morrowind.esm,ENCH,dire spark_en,dire spark_en,1
+Morrowind.esm,ENCH,dire viper_en,dire viper_en,1
+Morrowind.esm,ENCH,alad's caliginy_en,alad's caliginy_en,1
+Morrowind.esm,ENCH,erelvam's wild sty_en,erelvam's wild sty_en,1
+Morrowind.esm,ENCH,shadow form_en,shadow form_en,1
+Morrowind.esm,ENCH,tinur's hoptoad_en,tinur's hoptoad_en,1
+Morrowind.esm,ENCH,ulms juicedaw's feather_en,ulms juicedaw's feather_en,1
+Morrowind.esm,ENCH,doze_en,doze_en,1
+Morrowind.esm,ENCH,spirit knife_en,spirit knife_en,1
+Morrowind.esm,ENCH,soulpinch_en,soulpinch_en,1
+Morrowind.esm,ENCH,summon ancestral ghost_en,summon ancestral ghost_en,1
+Morrowind.esm,ENCH,summon bonelord_en,summon bonelord_en,1
+Morrowind.esm,ENCH,summon clanfear_en,summon clanfear_en,1
+Morrowind.esm,ENCH,summon daedroth_en,summon daedroth_en,1
+Morrowind.esm,ENCH,summon dremora_en,summon dremora_en,1
+Morrowind.esm,ENCH,summon flame atronarch_en,summon flame atronarch_en,1
+Morrowind.esm,ENCH,summon frost atronarch_en,summon frost atronarch_en,1
+Morrowind.esm,ENCH,summon golden saint_en,summon golden saint_en,1
+Morrowind.esm,ENCH,summon greater bonewalker_en,summon greater bonewalker_en,1
+Morrowind.esm,ENCH,summon least bonewalker_en,summon least bonewalker_en,1
+Morrowind.esm,ENCH,summon scamp_en,summon scamp_en,1
+Morrowind.esm,ENCH,summon storm atronarch_en,summon storm atronarch_en,1
+Morrowind.esm,ENCH,summon tar thief_en,summon tar thief_en,1
+Morrowind.esm,ENCH,summon winged twilight_en,summon winged twilight_en,1
+Morrowind.esm,ENCH,summon skeletal minion_en,summon skeletal minion_en,1
+Morrowind.esm,ENCH,silence_enu,silence_enu,1
+Morrowind.esm,ENCH,father's hand_en,father's hand_en,1
+Morrowind.esm,ENCH,hearth heal_en,hearth heal_en,1
+Morrowind.esm,ENCH,third barrier_en,third barrier_en,1
+Morrowind.esm,ENCH,fourth barrier_en,fourth barrier_en,1
+Morrowind.esm,ENCH,blood gift_en,blood gift_en,1
+Morrowind.esm,ENCH,crying eye_enu,crying eye_enu,1
+Morrowind.esm,ENCH,blood sacrifice_en,blood sacrifice_en,1
+Morrowind.esm,ENCH,far silence_en,far silence_en,1
+Morrowind.esm,ENCH,heartbite_en,heartbite_en,1
+Morrowind.esm,ENCH,cruel flamebolt_enu,cruel flamebolt_enu,1
+Morrowind.esm,ENCH,cruel shardbolt_enu,cruel shardbolt_enu,1
+Morrowind.esm,ENCH,cruel sparkbolt_enu,cruel sparkbolt_enu,1
+Morrowind.esm,ENCH,cruel viperbolt_enu,cruel viperbolt_enu,1
+Morrowind.esm,ENCH,hornhand_en,hornhand_en,1
+Morrowind.esm,ENCH,ironhand_en,ironhand_en,1
+Morrowind.esm,ENCH,sanguine balanced armor_en,sanguine balanced armor_en,1
+Morrowind.esm,ENCH,sanguine deep biting_en,sanguine deep biting_en,1
+Morrowind.esm,ENCH,sanguine denial_en,sanguine denial_en,1
+Morrowind.esm,ENCH,sanguine enterprise_en,sanguine enterprise_en,1
+Morrowind.esm,ENCH,sanguine fleetness_en,sanguine fleetness_en,1
+Morrowind.esm,ENCH,sanguine fluid evasion_en,sanguine fluid evasion_en,1
+Morrowind.esm,ENCH,sanguine glib speech_en,sanguine glib speech_en,1
+Morrowind.esm,ENCH,sanguine golden wisdom_en,sanguine golden wisdom_en,1
+Morrowind.esm,ENCH,sanguine green wisdom_en,sanguine green wisdom_en,1
+Morrowind.esm,ENCH,sanguine hewing_en,sanguine hewing_en,1
+Morrowind.esm,ENCH,sanguine impaling thrust_en,sanguine impaling thrust_en,1
+Morrowind.esm,ENCH,sanguine martial craft_en,sanguine martial craft_en,1
+Morrowind.esm,ENCH,sanguine nimble armor_en,sanguine nimble armor_en,1
+Morrowind.esm,ENCH,sanguine red wisdom_en,sanguine red wisdom_en,1
+Morrowind.esm,ENCH,sanguine safekeeping_en,sanguine safekeeping_en,1
+Morrowind.esm,ENCH,sanguine silver wisdom_en,sanguine silver wisdom_en,1
+Morrowind.esm,ENCH,sanguine smiting_en,sanguine smiting_en,1
+Morrowind.esm,ENCH,sanguine stalking_en,sanguine stalking_en,1
+Morrowind.esm,ENCH,sanguine stolid armor_en,sanguine stolid armor_en,1
+Morrowind.esm,ENCH,sanguine sublime wisdom_en,sanguine sublime wisdom_en,1
+Morrowind.esm,ENCH,sanguine sureflight_en,sanguine sureflight_en,1
+Morrowind.esm,ENCH,sanguine swiftblade_en,sanguine swiftblade_en,1
+Morrowind.esm,ENCH,sanguine transcendant wisdom_en,sanguine transcendant wisdom_en,1
+Morrowind.esm,ENCH,sanguine transfiguring wisdom_e,sanguine transfiguring wisdom_e,1
+Morrowind.esm,ENCH,sanguine unseen wisdom_en,sanguine unseen wisdom_en,1
+Morrowind.esm,ENCH,grave curse: willpower_en,grave curse: willpower_en,1
+Morrowind.esm,ENCH,grave curse: agility_en,grave curse: agility_en,1
+Morrowind.esm,ENCH,grave curse: endurance_en,grave curse: endurance_en,1
+Morrowind.esm,ENCH,grave curse: fatigue_en,grave curse: fatigue_en,1
+Morrowind.esm,ENCH,grave curse: health_en,grave curse: health_en,1
+Morrowind.esm,ENCH,grave curse: intelligence_en,grave curse: intelligence_en,1
+Morrowind.esm,ENCH,grave curse: luck_en,grave curse: luck_en,1
+Morrowind.esm,ENCH,grave curse: personality_en,grave curse: personality_en,1
+Morrowind.esm,ENCH,grave curse: speed_en,grave curse: speed_en,1
+Morrowind.esm,ENCH,grave curse: spell points_en,grave curse: spell points_en,1
+Morrowind.esm,ENCH,grave curse: strength_en,grave curse: strength_en,1
+Morrowind.esm,ENCH,seryn's blessing_en,seryn's blessing_en,1
+Morrowind.esm,ENCH,wound_en,wound_en,1
+Morrowind.esm,ENCH,wound_enu,wound_enu,1
+Morrowind.esm,ENCH,fire shield_en,fire shield_en,1
+Morrowind.esm,ENCH,frost_shield_en,frost_shield_en,1
+Morrowind.esm,ENCH,lightning shield_en,lightning shield_en,1
+Morrowind.esm,ENCH,great resist magicka_en,great resist magicka_en,1
+Morrowind.esm,ENCH,burning touch_enu,burning touch_enu,1
+Morrowind.esm,ENCH,vitality_en,vitality_en,1
+Morrowind.esm,ENCH,freezing touch_enu,freezing touch_enu,1
+Morrowind.esm,ENCH,shocking touch_enu,shocking touch_enu,1
+Morrowind.esm,ENCH,vigor_en,vigor_en,1
+Morrowind.esm,ENCH,crimson despair_en,crimson despair_en,1
+Morrowind.esm,ENCH,wild flame_en,wild flame_en,1
+Morrowind.esm,ENCH,wild spark_en,wild spark_en,1
+Morrowind.esm,ENCH,wild viper_en,wild viper_en,1
+Morrowind.esm,ENCH,wild shard_en,wild shard_en,1
+Morrowind.esm,ENCH,brevusa's averted eyes_en,brevusa's averted eyes_en,1
+Morrowind.esm,ENCH,golanar's eye-maze_en,golanar's eye-maze_en,1
+Morrowind.esm,ENCH,shadowmask_en,shadowmask_en,1
+Morrowind.esm,ENCH,shadowweave_en,shadowweave_en,2
+Morrowind.esm,ENCH,sanil's murdrum_en,sanil's murdrum_en,2
+Morrowind.esm,ENCH,dire flamebolt_en,dire flamebolt_en,1
+Morrowind.esm,ENCH,dire shardbolt_en,dire shardbolt_en,1
+Morrowind.esm,ENCH,dire sparkbolt_en,dire sparkbolt_en,1
+Morrowind.esm,ENCH,dire viperbolt_en,dire viperbolt_en,1
+Morrowind.esm,ENCH,knuckle luck_en,knuckle luck_en,1
+Morrowind.esm,ENCH,firefist_en,firefist_en,2
+Morrowind.esm,ENCH,icegrip_en,icegrip_en,2
+Morrowind.esm,ENCH,stormhand_en,stormhand_en,2
+Morrowind.esm,ENCH,black hand_en,black hand_en,2
+Morrowind.esm,ENCH,five fingers of pain_en,five fingers of pain_en,4
+Morrowind.esm,ENCH,masterful horny fist_en,masterful horny fist_en,1
+Morrowind.esm,ENCH,burden_en,burden_en,1
+Morrowind.esm,ENCH,god's fire_en,god's fire_en,1
+Morrowind.esm,ENCH,lightning bolt_en,lightning bolt_en,1
+Morrowind.esm,ENCH,weeping wound_en,weeping wound_en,1
+Morrowind.esm,ENCH,helljoint_en,helljoint_en,2
+Morrowind.esm,ENCH,exhaustion_en,exhaustion_en,1
+Morrowind.esm,ENCH,fireball_en,fireball_en,1
+Morrowind.esm,ENCH,flay spirit [ranged]_en,flay spirit [ranged]_en,1
+Morrowind.esm,ENCH,ice bolt_en,ice bolt_en,1
+Morrowind.esm,ENCH,poisonbloom_en,poisonbloom_en,1
+Morrowind.esm,ENCH,shockball_en,shockball_en,1
+Morrowind.esm,ENCH,free action_en,free action_en,1
+Morrowind.esm,ENCH,balyna's antidote_en,balyna's antidote_en,1
+Morrowind.esm,ENCH,spell absorption_en,spell absorption_en,1
+Morrowind.esm,ENCH,mark_en,mark_en,1
+Morrowind.esm,ENCH,recall_en,recall_en,1
+Morrowind.esm,ENCH,shield_en,shield_en,1
+Morrowind.esm,ENCH,vampire's kiss_en,vampire's kiss_en,1
+Morrowind.esm,ENCH,wizard's fire_en,wizard's fire_en,1
+Morrowind.esm,ENCH,ice storm_en,ice storm_en,1
+Morrowind.esm,ENCH,fire storm_en,fire storm_en,1
+Morrowind.esm,ENCH,lightning storm_en,lightning storm_en,1
+Morrowind.esm,ENCH,sphere of negation_en,sphere of negation_en,1
+Morrowind.esm,ENCH,toxic cloud_en,toxic cloud_en,1
+Morrowind.esm,ENCH,medusa's gaze_en,medusa's gaze_en,1
+Morrowind.esm,ENCH,force bolt_en,force bolt_en,2
+Morrowind.esm,ENCH,wild fire_en,wild fire_en,1
+Morrowind.esm,ENCH,gash spirit [ranged]_en,gash spirit [ranged]_en,1
+Morrowind.esm,ENCH,almalexia's grace_en,almalexia's grace_en,1
+Morrowind.esm,ENCH,daedric agility_en,daedric agility_en,1
+Morrowind.esm,ENCH,daedric bite_en,daedric bite_en,1
+Morrowind.esm,ENCH,daedric endurance_en,daedric endurance_en,1
+Morrowind.esm,ENCH,daedric health_en,daedric health_en,1
+Morrowind.esm,ENCH,daedric intelligence_en,daedric intelligence_en,1
+Morrowind.esm,ENCH,daedric luck_en,daedric luck_en,1
+Morrowind.esm,ENCH,daedric personality_en,daedric personality_en,1
+Morrowind.esm,ENCH,daedric speed_en,daedric speed_en,1
+Morrowind.esm,ENCH,daedric strength_en,daedric strength_en,1
+Morrowind.esm,ENCH,daedric willpower_en,daedric willpower_en,1
+Morrowind.esm,ENCH,daedric fatigue_en,daedric fatigue_en,1
+Morrowind.esm,ENCH,arrow of wasting flame_en,arrow of wasting flame_en,2
+Morrowind.esm,ENCH,arrow of wasting shard_en,arrow of wasting shard_en,2
+Morrowind.esm,ENCH,arrow of wasting viper_en,arrow of wasting viper_en,2
+Morrowind.esm,ENCH,steel jinkblade of the aegis_en,steel jinkblade of the aegis_en,2
+Morrowind.esm,ENCH,flying viper_en,flying viper_en,2
+Morrowind.esm,ENCH,steel staff of war_en,steel staff of war_en,2
+Morrowind.esm,ENCH,steel staff of shaming_en,steel staff of shaming_en,2
+Morrowind.esm,ENCH,steel staff of chastening_en,steel staff of chastening_en,2
+Morrowind.esm,ENCH,steel staff of divine judgem_en,steel staff of divine judgem_en,2
+Morrowind.esm,ENCH,torpor_en,torpor_en,2
+Morrowind.esm,ENCH,silver staff of reckoning_en,silver staff of reckoning_en,3
+Morrowind.esm,ENCH,founder's belt_en,founder's belt_en,3
+Morrowind.esm,ENCH,fiend_katana_en,fiend_katana_en,2
+Morrowind.esm,ENCH,fiend_battleaxe_en,fiend_battleaxe_en,2
+Morrowind.esm,ENCH,fiend_spear_en,fiend_spear_en,2
+Morrowind.esm,ENCH,fiend_longbow_en,fiend_longbow_en,2
+Morrowind.esm,ENCH,fiend_helm_en,fiend_helm_en,2
+Morrowind.esm,ENCH,fiend_molecrab_en,fiend_molecrab_en,2
+Morrowind.esm,ENCH,fiend_cephalopod_en,fiend_cephalopod_en,2
+Morrowind.esm,ENCH,flamemirror robe_en,flamemirror robe_en,2
+Morrowind.esm,ENCH,frostmirror robe_en,frostmirror robe_en,2
+Morrowind.esm,ENCH,shockmirror robe_en,shockmirror robe_en,2
+Morrowind.esm,ENCH,magickmirror robe_en,magickmirror robe_en,2
+Morrowind.esm,ENCH,poisonmirror robe_en,poisonmirror robe_en,2
+Morrowind.esm,ENCH,silver staff of war_en,silver staff of war_en,3
+Morrowind.esm,ENCH,dread curse: agility_en,dread curse: agility_en,1
+Morrowind.esm,ENCH,dread curse: endurance_en,dread curse: endurance_en,1
+Morrowind.esm,ENCH,dread curse: fatigue_en,dread curse: fatigue_en,1
+Morrowind.esm,ENCH,dread curse: health_en,dread curse: health_en,1
+Morrowind.esm,ENCH,dread curse: intelligence_en,dread curse: intelligence_en,1
+Morrowind.esm,ENCH,dread curse: luck_en,dread curse: luck_en,1
+Morrowind.esm,ENCH,dread curse: personality_en,dread curse: personality_en,1
+Morrowind.esm,ENCH,dread curse: speed_en,dread curse: speed_en,1
+Morrowind.esm,ENCH,dread curse: spell points_en,dread curse: spell points_en,1
+Morrowind.esm,ENCH,dread curse: strength_en,dread curse: strength_en,1
+Morrowind.esm,ENCH,dread curse: willpower_en,dread curse: willpower_en,1
+Morrowind.esm,ENCH,silver staff of shaming_en_en,silver staff of shaming_en_en,2
+Morrowind.esm,ENCH,silver staff of chastening_en,silver staff of chastening_en,2
+Morrowind.esm,ENCH,silver staff of divine judge_en,silver staff of divine judge_en,2
+Morrowind.esm,ENCH,fire barrier_en,fire barrier_en,1
+Morrowind.esm,ENCH,frost barrier_en,frost barrier_en,1
+Morrowind.esm,ENCH,shock barrier_en,shock barrier_en,1
+Morrowind.esm,ENCH,devil tanto_en,devil tanto_en,2
+Morrowind.esm,ENCH,devil katana_en,devil katana_en,2
+Morrowind.esm,ENCH,devil axe_en,devil axe_en,2
+Morrowind.esm,ENCH,devil spear_en,devil spear_en,2
+Morrowind.esm,ENCH,devil longbow_en,devil longbow_en,2
+Morrowind.esm,ENCH,llivam's reversal_en,llivam's reversal_en,1
+Morrowind.esm,ENCH,tranasa's spelltrap_en,tranasa's spelltrap_en,1
+Morrowind.esm,ENCH,devil cephalopod,devil cephalopod,2
+Morrowind.esm,ENCH,devil mole crab,devil mole crab,2
+Morrowind.esm,ENCH,flameeater robe_en,flameeater robe_en,2
+Morrowind.esm,ENCH,frosteater robe_en,frosteater robe_en,2
+Morrowind.esm,ENCH,shockeater robe_en,shockeater robe_en,2
+Morrowind.esm,ENCH,magickeater robe_en,magickeater robe_en,2
+Morrowind.esm,ENCH,poisoneater robe_en,poisoneater robe_en,2
+Morrowind.esm,ENCH,saint's black sword_en,saint's black sword_en,2
+Morrowind.esm,ENCH,saint's shield_en,saint's shield_en,2
+Morrowind.esm,ENCH,boethiah's walking stick_en,boethiah's walking stick_en,2
+Morrowind.esm,ENCH,frostbite_en,frostbite_en,1
+Morrowind.esm,ENCH,mephala's teacher_en,mephala's teacher_en,2
+Morrowind.esm,ENCH,azura's servant_en,azura's servant_en,2
+Morrowind.esm,ENCH,devil helm_en,devil helm_en,2
+Morrowind.esm,ENCH,hair shirt,hair shirt,4
+Morrowind.esm,ENCH,wild levitate_en,wild levitate_en,1
+Morrowind.esm,ENCH,mace of molag bal_en,mace of molag bal_en,2
+Morrowind.esm,ENCH,aryongloveleft_en_unique,aryongloveleft_en_unique,2
+Morrowind.esm,ENCH,aryongloveright_en_unique,aryongloveright_en_unique,3
+Morrowind.esm,ENCH,cureblight_en,cureblight_en,1
+Morrowind.esm,ENCH,silverdawn_en_uniq,silverdawn_en_uniq,2
+Morrowind.esm,ENCH,ward of uthol,ward of uthol,4
+Morrowind.esm,ENCH,wildjack,wildjack,8
+Morrowind.esm,ENCH,arrow of wasting spark_en,arrow of wasting spark_en,2
+Morrowind.esm,ENCH,wizard's staff_en,wizard's staff_en,2
+Morrowind.esm,ENCH,drakespride_en_uniq,drakespride_en_uniq,3
+Morrowind.esm,ENCH,fleshmadewhole_uniq,fleshmadewhole_uniq,8
+Morrowind.esm,ENCH,theranafeather_en_uniq,theranafeather_en_uniq,1
+Morrowind.esm,ENCH,hortatorbelt_uniq,hortatorbelt_uniq,1
+Morrowind.esm,ENCH,hortatorring_uniq,hortatorring_uniq,1
+Morrowind.esm,ENCH,hortatorrobe_uniq,hortatorrobe_uniq,1
+Morrowind.esm,ENCH,ebony_staff_caper_en,ebony_staff_caper_en,3
+Morrowind.esm,ENCH,malipu-ataman_en,malipu-ataman_en,2
+Morrowind.esm,ENCH,moon_and_star_en,moon_and_star_en,2
+Morrowind.esm,ENCH,teeth_en,teeth_en,1
+Morrowind.esm,ENCH,madstone_en,madstone_en,1
+Morrowind.esm,ENCH,detect animal,detect animal,1
+Morrowind.esm,ENCH,thong_en,thong_en,1
+Morrowind.esm,ENCH,seizing_en,seizing_en,1
+Morrowind.esm,ENCH,stronghand_en,stronghand_en,1
+Morrowind.esm,ENCH,fireheart_en,fireheart_en,1
+Morrowind.esm,ENCH,wit-weaver_en,wit-weaver_en,1
+Morrowind.esm,ENCH,wraithguard_en,wraithguard_en,8
+Morrowind.esm,ENCH,sunder_en,sunder_en,3
+Morrowind.esm,ENCH,keening_en,keening_en,5
+Morrowind.esm,ENCH,frost bolt_en,frost bolt_en,1
+Morrowind.esm,ENCH,frost_en,frost_en,1
+Morrowind.esm,ENCH,dire frost_en,dire frost_en,1
+Morrowind.esm,ENCH,cruel frost_en,cruel frost_en,1
+Morrowind.esm,ENCH,wild frost_en,wild frost_en,1
+Morrowind.esm,ENCH,ancestral_wisdom_en_uniq,ancestral_wisdom_en_uniq,2
+Morrowind.esm,ENCH,stroris_en,stroris_en,2
+Morrowind.esm,ENCH,stfelms_en,stfelms_en,2
+Morrowind.esm,ENCH,stllothis_en,stllothis_en,3
+Morrowind.esm,ENCH,tenpaceboots_en,tenpaceboots_en,4
+Morrowind.esm,ENCH,dynamic fleetness_constant,dynamic fleetness_constant,1
+Morrowind.esm,ENCH,dynamic horny fist_en,dynamic horny fist_en,1
+Morrowind.esm,ENCH,dynamic horny fist_enu,dynamic horny fist_enu,1
+Morrowind.esm,ENCH,dynamic balanced armor_en,dynamic balanced armor_en,1
+Morrowind.esm,ENCH,dynamic deep biting_en,dynamic deep biting_en,1
+Morrowind.esm,ENCH,dynamic denial_en,dynamic denial_en,1
+Morrowind.esm,ENCH,dynamic enterprise_en,dynamic enterprise_en,1
+Morrowind.esm,ENCH,dynamic fleetness_en,dynamic fleetness_en,1
+Morrowind.esm,ENCH,dynamic fluid evasion_en,dynamic fluid evasion_en,1
+Morrowind.esm,ENCH,dynamic glib speech_en,dynamic glib speech_en,1
+Morrowind.esm,ENCH,dynamic golden wisdom_en,dynamic golden wisdom_en,1
+Morrowind.esm,ENCH,dynamic green wisdom_en,dynamic green wisdom_en,1
+Morrowind.esm,ENCH,dynamic hewing_en,dynamic hewing_en,1
+Morrowind.esm,ENCH,dynamic horny fist_enuse,dynamic horny fist_enuse,1
+Morrowind.esm,ENCH,dynamic impaling thrust_en,dynamic impaling thrust_en,1
+Morrowind.esm,ENCH,dynamic martial craft_en,dynamic martial craft_en,1
+Morrowind.esm,ENCH,dynamic nimble armor_en,dynamic nimble armor_en,1
+Morrowind.esm,ENCH,dynamic red wisdom_en,dynamic red wisdom_en,1
+Morrowind.esm,ENCH,dynamic safekeeping_en,dynamic safekeeping_en,1
+Morrowind.esm,ENCH,dynamic silver wisdom_en,dynamic silver wisdom_en,1
+Morrowind.esm,ENCH,dynamic smiting_en,dynamic smiting_en,1
+Morrowind.esm,ENCH,dynamic stalking_en,dynamic stalking_en,1
+Morrowind.esm,ENCH,dynamic stolid armor_en,dynamic stolid armor_en,1
+Morrowind.esm,ENCH,dynamic sublime wisdom_en,dynamic sublime wisdom_en,1
+Morrowind.esm,ENCH,dynamic sureflight_en,dynamic sureflight_en,1
+Morrowind.esm,ENCH,dynamic swiftblade_en,dynamic swiftblade_en,1
+Morrowind.esm,ENCH,dynamic transcendant wisdom_en,dynamic transcendant wisdom_en,1
+Morrowind.esm,ENCH,dynamic transfiguring wisdom_e,dynamic transfiguring wisdom_e,1
+Morrowind.esm,ENCH,dynamic unseen wisdom_en,dynamic unseen wisdom_en,1
+Morrowind.esm,ENCH,blinding speed,blinding speed,2
+Morrowind.esm,ENCH,ward of vemyn,ward of vemyn,4
+Morrowind.esm,ENCH,ward of endus,ward of endus,3
+Morrowind.esm,ENCH,ward of odros,ward of odros,5
+Morrowind.esm,ENCH,ward of tureynul,ward of tureynul,3
+Morrowind.esm,ENCH,ward of gilvoth,ward of gilvoth,5
+Morrowind.esm,ENCH,ward of araynys,ward of araynys,5
+Morrowind.esm,ENCH,ward of dagoth,ward of dagoth,7
+Morrowind.esm,ENCH,heartring_en,heartring_en,4
+Morrowind.esm,ENCH,dagger_mtas,dagger_mtas,2
+Morrowind.esm,ENCH,dart_of_judgement_en,dart_of_judgement_en,8
+Morrowind.esm,ENCH,widowmaker_en,widowmaker_en,2
+Morrowind.esm,ENCH,azura's ring,azura's ring,2
+Morrowind.esm,ENCH,black blindfold_en,black blindfold_en,2
+Morrowind.esm,ENCH,denstagmer's ward,denstagmer's ward,3
+Morrowind.esm,ENCH,aura of khajiit,aura of khajiit,2
+Morrowind.esm,ENCH,the master's circle,the master's circle,2
+Morrowind.esm,ENCH,phynaster's barrier,phynaster's barrier,3
+Morrowind.esm,ENCH,chameleon dance,chameleon dance,1
+Morrowind.esm,ENCH,vampire's touch,vampire's touch,2
+Morrowind.esm,ENCH,warlock's sphere,warlock's sphere,2
+Morrowind.esm,ENCH,lord's praise,lord's praise,2
+Morrowind.esm,ENCH,watchful spirit,watchful spirit,3
+Morrowind.esm,ENCH,magnus' wrath,magnus' wrath,2
+Morrowind.esm,ENCH,hircine's blessing,hircine's blessing,1
+Morrowind.esm,ENCH,bitter mercy,bitter mercy,2
+Morrowind.esm,ENCH,curse of scourge,curse of scourge,2
+Morrowind.esm,ENCH,dram's will,dram's will,2
+Morrowind.esm,ENCH,monarch's dirge,monarch's dirge,1
+Morrowind.esm,ENCH,eleidon's grace,eleidon's grace,1
+Morrowind.esm,ENCH,hasedoki's hand,hasedoki's hand,1
+Morrowind.esm,ENCH,dragon aura,dragon aura,1
+Morrowind.esm,ENCH,breath of molten gold,breath of molten gold,1
+Morrowind.esm,ENCH,haynekhtnamet's wrath,haynekhtnamet's wrath,1
+Morrowind.esm,ENCH,umbra's hunger,umbra's hunger,1
+Morrowind.esm,ENCH,oreyn's courage,oreyn's courage,2
+Morrowind.esm,ENCH,weight of the apostle,weight of the apostle,1
+Morrowind.esm,ENCH,balm of dagoth_en,balm of dagoth_en,2
+Morrowind.esm,ENCH,armor of god_en,armor of god_en,3
+Morrowind.esm,ENCH,fighter_en,fighter_en,2
+Morrowind.esm,ENCH,mage_en,mage_en,2
+Morrowind.esm,ENCH,thief_en,thief_en,3
+Morrowind.esm,ENCH,ashamanu's blessing,ashamanu's blessing,2
+Morrowind.esm,ENCH,fralds_helm_uniq,fralds_helm_uniq,1
+Morrowind.esm,ENCH,sc_hellfire_en,sc_hellfire_en,3
+Morrowind.esm,ENCH,sc_ninthbarrier_en,sc_ninthbarrier_en,5
+Morrowind.esm,ENCH,sc_soulrot_en,sc_soulrot_en,4
+Morrowind.esm,ENCH,sc_restoration_en,sc_restoration_en,3
+Morrowind.esm,ENCH,sc_blackstorm_en,sc_blackstorm_en,3
+Morrowind.esm,ENCH,sc_balefulsuffering_en,sc_balefulsuffering_en,6
+Morrowind.esm,ENCH,sc_bloodthief_en,sc_bloodthief_en,4
+Morrowind.esm,ENCH,sc_mindfeeder_en,sc_mindfeeder_en,4
+Morrowind.esm,ENCH,sc_psychicprison_en,sc_psychicprison_en,2
+Morrowind.esm,ENCH,sc_lesserdomination_en,sc_lesserdomination_en,2
+Morrowind.esm,ENCH,sc_greaterdomination_en,sc_greaterdomination_en,2
+Morrowind.esm,ENCH,sc_supremedomination_en,sc_supremedomination_en,2
+Morrowind.esm,ENCH,sc_argentglow_en,sc_argentglow_en,3
+Morrowind.esm,ENCH,sc_redsloth_en,sc_redsloth_en,1
+Morrowind.esm,ENCH,sc_reddeath_en,sc_reddeath_en,1
+Morrowind.esm,ENCH,sc_redmind_en,sc_redmind_en,1
+Morrowind.esm,ENCH,sc_redfate_en,sc_redfate_en,1
+Morrowind.esm,ENCH,sc_redscorn_en,sc_redscorn_en,1
+Morrowind.esm,ENCH,sc_lordmhasvengeance_en,sc_lordmhasvengeance_en,6
+Morrowind.esm,ENCH,sc_redweakness_en,sc_redweakness_en,1
+Morrowind.esm,ENCH,sc_reddespair_en,sc_reddespair_en,1
+Morrowind.esm,ENCH,sc_elevramssty_en,sc_elevramssty_en,1
+Morrowind.esm,ENCH,sc_fadersleadenflesh_en,sc_fadersleadenflesh_en,1
+Morrowind.esm,ENCH,sc_dedresmasterfuleye_en,sc_dedresmasterfuleye_en,1
+Morrowind.esm,ENCH,sc_tevilspeace_en,sc_tevilspeace_en,2
+Morrowind.esm,ENCH,sc_golnaraseyemaze_en,sc_golnaraseyemaze_en,1
+Morrowind.esm,ENCH,sc_didalasknack_en,sc_didalasknack_en,1
+Morrowind.esm,ENCH,sc_daerirsmiracle_en,sc_daerirsmiracle_en,1
+Morrowind.esm,ENCH,sc_daydenespanacea_en,sc_daydenespanacea_en,1
+Morrowind.esm,ENCH,sc_salensvivication_en,sc_salensvivication_en,3
+Morrowind.esm,ENCH,sc_vaerminaspromise_en,sc_vaerminaspromise_en,1
+Morrowind.esm,ENCH,sc_blacksloth_en,sc_blacksloth_en,1
+Morrowind.esm,ENCH,sc_blackdeath_en,sc_blackdeath_en,1
+Morrowind.esm,ENCH,sc_blackmind_en,sc_blackmind_en,1
+Morrowind.esm,ENCH,sc_blackfate_en,sc_blackfate_en,1
+Morrowind.esm,ENCH,sc_blackscorn_en,sc_blackscorn_en,1
+Morrowind.esm,ENCH,sc_blackweakness_en,sc_blackweakness_en,1
+Morrowind.esm,ENCH,sc_manarape_en,sc_manarape_en,1
+Morrowind.esm,ENCH,sc_tendilstrembling_en,sc_tendilstrembling_en,2
+Morrowind.esm,ENCH,sc_feldramstrepidation_en,sc_feldramstrepidation_en,1
+Morrowind.esm,ENCH,sc_reynosbeastfinder_en,sc_reynosbeastfinder_en,1
+Morrowind.esm,ENCH,sc_mageseye_en,sc_mageseye_en,1
+Morrowind.esm,ENCH,sc_tevralshawkshaw_en,sc_tevralshawkshaw_en,1
+Morrowind.esm,ENCH,sc_radrenesspellbreaker_en,sc_radrenesspellbreaker_en,1
+Morrowind.esm,ENCH,sc_alvusiaswarping_en,sc_alvusiaswarping_en,1
+Morrowind.esm,ENCH,sc_corruptarcanix_en,sc_corruptarcanix_en,1
+Morrowind.esm,ENCH,sc_greysloth_en,sc_greysloth_en,1
+Morrowind.esm,ENCH,sc_greymind_en,sc_greymind_en,1
+Morrowind.esm,ENCH,sc_greyfate_en,sc_greyfate_en,1
+Morrowind.esm,ENCH,sc_greyscorn_en,sc_greyscorn_en,1
+Morrowind.esm,ENCH,sc_greyweakness_en,sc_greyweakness_en,1
+Morrowind.esm,ENCH,sc_greydeath_en,sc_greydeath_en,1
+Morrowind.esm,ENCH,sc_ulmjuicedasfeather_en,sc_ulmjuicedasfeather_en,1
+Morrowind.esm,ENCH,sc_taldamsscorcher_en,sc_taldamsscorcher_en,1
+Morrowind.esm,ENCH,sc_elementalburstfire_en,sc_elementalburstfire_en,2
+Morrowind.esm,ENCH,sc_selisfieryward_en,sc_selisfieryward_en,1
+Morrowind.esm,ENCH,sc_dawnsprite_en,sc_dawnsprite_en,1
+Morrowind.esm,ENCH,sc_bloodfire_en,sc_bloodfire_en,1
+Morrowind.esm,ENCH,sc_vigor_en,sc_vigor_en,1
+Morrowind.esm,ENCH,sc_vitality_en,sc_vitality_en,1
+Morrowind.esm,ENCH,sc_insight_en,sc_insight_en,1
+Morrowind.esm,ENCH,sc_gamblersprayer_en,sc_gamblersprayer_en,1
+Morrowind.esm,ENCH,sc_heartwise_en,sc_heartwise_en,1
+Morrowind.esm,ENCH,sc_celerity_en,sc_celerity_en,1
+Morrowind.esm,ENCH,sc_mageweal_en,sc_mageweal_en,1
+Morrowind.esm,ENCH,sc_savagemight_en,sc_savagemight_en,1
+Morrowind.esm,ENCH,sc_oathfast_en,sc_oathfast_en,1
+Morrowind.esm,ENCH,sc_gonarsgoad_en,sc_gonarsgoad_en,1
+Morrowind.esm,ENCH,sc_mondensinstigator_en,sc_mondensinstigator_en,1
+Morrowind.esm,ENCH,sc_elementalburstfrost_en,sc_elementalburstfrost_en,2
+Morrowind.esm,ENCH,sc_illneasbreath_en,sc_illneasbreath_en,2
+Morrowind.esm,ENCH,sc_radiyasicymask_en,sc_radiyasicymask_en,1
+Morrowind.esm,ENCH,sc_brevasavertedeyes_en,sc_brevasavertedeyes_en,1
+Morrowind.esm,ENCH,sc_tinurshoptoad_en,sc_tinurshoptoad_en,2
+Morrowind.esm,ENCH,sc_windform_en,sc_windform_en,2
+Morrowind.esm,ENCH,sc_uthshandofheaven_en,sc_uthshandofheaven_en,1
+Morrowind.esm,ENCH,sc_princeovsbrightball_en,sc_princeovsbrightball_en,1
+Morrowind.esm,ENCH,sc_blackdespair_en,sc_blackdespair_en,1
+Morrowind.esm,ENCH,sc_greydespair_en,sc_greydespair_en,1
+Morrowind.esm,ENCH,sc_galmsesseal_en,sc_galmsesseal_en,1
+Morrowind.esm,ENCH,sc_llirosglowingeye_en,sc_llirosglowingeye_en,1
+Morrowind.esm,ENCH,sc_ondusisunhinging_en,sc_ondusisunhinging_en,1
+Morrowind.esm,ENCH,sc_sertisesporphyry_en,sc_sertisesporphyry_en,1
+Morrowind.esm,ENCH,sc_toususabidingbeast_en,sc_toususabidingbeast_en,1
+Morrowind.esm,ENCH,sc_telvinscourage_en,sc_telvinscourage_en,2
+Morrowind.esm,ENCH,sc_mark_en,sc_mark_en,1
+Morrowind.esm,ENCH,sc_leaguestep_en,sc_leaguestep_en,1
+Morrowind.esm,ENCH,sc_tranasasspelltrap_en,sc_tranasasspelltrap_en,1
+Morrowind.esm,ENCH,sc_flameguard_en,sc_flameguard_en,1
+Morrowind.esm,ENCH,sc_frostguard_en,sc_frostguard_en,1
+Morrowind.esm,ENCH,sc_shockguard_en,sc_shockguard_en,1
+Morrowind.esm,ENCH,sc_firstbarrier_en,sc_firstbarrier_en,1
+Morrowind.esm,ENCH,sc_secondbarrier_en,sc_secondbarrier_en,1
+Morrowind.esm,ENCH,sc_thirdbarrier_en,sc_thirdbarrier_en,1
+Morrowind.esm,ENCH,sc_fourthbarrier_en,sc_fourthbarrier_en,1
+Morrowind.esm,ENCH,sc_fifthbarrier_en,sc_fifthbarrier_en,1
+Morrowind.esm,ENCH,sc_sixthbarrier_en,sc_sixthbarrier_en,1
+Morrowind.esm,ENCH,sc_inaschastening_en,sc_inaschastening_en,1
+Morrowind.esm,ENCH,sc_elementalburstshock_en,sc_elementalburstshock_en,2
+Morrowind.esm,ENCH,sc_nerusislockjaw_en,sc_nerusislockjaw_en,1
+Morrowind.esm,ENCH,sc_fphyggisgemfeeder_en,sc_fphyggisgemfeeder_en,1
+Morrowind.esm,ENCH,sc_tranasasspellmire_en,sc_tranasasspellmire_en,1
+Morrowind.esm,ENCH,sc_reynosfins_en,sc_reynosfins_en,2
+Morrowind.esm,ENCH,sc_inasismysticfinger_en,sc_inasismysticfinger_en,1
+Morrowind.esm,ENCH,sc_daynarsairybubble_en,sc_daynarsairybubble_en,1
+Morrowind.esm,ENCH,sc_healing_en,sc_healing_en,1
+Morrowind.esm,ENCH,sc_purityofbody_en,sc_purityofbody_en,4
+Morrowind.esm,ENCH,sc_warriorsblessing_en,sc_warriorsblessing_en,3
+Morrowind.esm,ENCH,sc_flamebane_en,sc_flamebane_en,1
+Morrowind.esm,ENCH,sc_frostbane_en,sc_frostbane_en,1
+Morrowind.esm,ENCH,sc_shockbane_en,sc_shockbane_en,1
+Morrowind.esm,ENCH,sc_selynsmistslippers_en,sc_selynsmistslippers_en,1
+Morrowind.esm,ENCH,hort_ledd_shield,hort_ledd_shield,2
+Morrowind.esm,ENCH,renewal_en,renewal_en,2
+Morrowind.esm,ENCH,chastening_en,chastening_en,2
+Morrowind.esm,ENCH,rage_en,rage_en,1
+Morrowind.esm,ENCH,wideranging_en,wideranging_en,2
+Morrowind.esm,ENCH,Sheogorath's Seal,Sheogorath's Seal,2
+Morrowind.esm,ENCH,cureblight_ranged_en,cureblight_ranged_en,1
+Morrowind.esm,ENCH,summon_daedroth_HTO_en,summon_daedroth_HTO_en,1
+Morrowind.esm,ENCH,Wind Whisper,Wind Whisper,1
+Morrowind.esm,ENCH,sc_summongoldensaint_EN,sc_summongoldensaint_EN,1
+Morrowind.esm,ENCH,sc_invisibility_en,sc_invisibility_en,1
+Morrowind.esm,ENCH,am_amuletofshadows_en,am_amuletofshadows_en,1
+Morrowind.esm,ENCH,sc_windwalker_en,sc_windwalker_en,2
+Morrowind.esm,ENCH,sc_stormward_en,sc_stormward_en,1
+Morrowind.esm,ENCH,sc_tranasasspelltwist_en,sc_tranasasspelltwist_en,1
+Morrowind.esm,ENCH,sanguine leaping_en,sanguine leaping_en,1
+Morrowind.esm,ENCH,sc_FiercelyRoastThyEnemy_en,sc_FiercelyRoastThyEnemy_en,2
+Morrowind.esm,ENCH,Spell Breaker,Spell Breaker,2
+Morrowind.esm,ENCH,chrysamere_en,chrysamere_en,3
+Morrowind.esm,ENCH,love_en,love_en,1
+Morrowind.esm,ENCH,fear_en,fear_en,4
+Morrowind.esm,ENCH,ri_drainmagicka_en,ri_drainmagicka_en,1
+Morrowind.esm,ENCH,Heal_minor,Heal_minor,1
+Morrowind.esm,ENCH,am_amuletofigniis_en,am_amuletofigniis_en,1
+Morrowind.esm,ENCH,icecap_en,icecap_en,1
+Morrowind.esm,ENCH,herder_crook_en,herder_crook_en,2
+Morrowind.esm,ENCH,admonition_en,admonition_en,2
+Morrowind.esm,ENCH,Zenithar_gospel_EN,Zenithar_gospel_EN,1
+Morrowind.esm,ENCH,Zenithar_blessing_EN,Zenithar_blessing_EN,1
+Morrowind.esm,ENCH,horripilation_en,horripilation_en,1
+Morrowind.esm,ENCH,Nuccius_Curse_EN,Nuccius_Curse_EN,2
+Morrowind.esm,ENCH,we_hellfirestaff_en,we_hellfirestaff_en,2
+Morrowind.esm,ENCH,we_stormforge_en,we_stormforge_en,2
+Morrowind.esm,ENCH,we_temreki_en,we_temreki_en,3
+Morrowind.esm,ENCH,corprus_amulet,corprus_amulet,1
+Morrowind.esm,ENCH,suicide_en,suicide_en,1
+Morrowind.esm,ENCH,judgement_en,judgement_en,2
+Morrowind.esm,ENCH,sc_summonskeletalminion,sc_summonskeletalminion,1
+Morrowind.esm,ENCH,sc_summonflameatronach_EN,sc_summonflameatronach_EN,1
+Morrowind.esm,ENCH,sc_summonfrostatronach_EN,sc_summonfrostatronach_EN,1
+Morrowind.esm,ENCH,night-eye_EN,night-eye_EN,1
+Morrowind.esm,ENCH,we_illkurok_en,we_illkurok_en,2
+Morrowind.esm,ENCH,Caius' Chameleon,Caius' Chameleon,1
+Morrowind.esm,ENCH,Caius' Subtlety,Caius' Subtlety,1
+Morrowind.esm,ENCH,Caius' Sloppy Luck,Caius' Sloppy Luck,2
+Morrowind.esm,ENCH,potent poison_EN,potent poison_EN,1
+Morrowind.esm,ENCH,mehrune's razor_en,mehrune's razor_en,3
+Morrowind.esm,ENCH,trebonius_staff_en,trebonius_staff_en,4
+Morrowind.esm,ENCH,necromancers_amulet_en,necromancers_amulet_en,4
+Morrowind.esm,ENCH,sc_drathissoulrot_en,sc_drathissoulrot_en,4
+Morrowind.esm,ENCH,sc_drathiswinterguest_en,sc_drathiswinterguest_en,1
+Morrowind.esm,ENCH,iron will_peakstar_en,iron will_peakstar_en,1
+Morrowind.esm,ENCH,greed_en,greed_en,2
+Morrowind.esm,ENCH,zeal_en,zeal_en,5
+Morrowind.esm,ENCH,envy_en,envy_en,2
+Morrowind.esm,ENCH,wrath_en,wrath_en,6
+Morrowind.esm,ENCH,hunger_en,hunger_en,8
+Morrowind.esm,ENCH,sloth_en,sloth_en,4
+Morrowind.esm,ENCH,shadow_shield_en,shadow_shield_en,2
+Morrowind.esm,ENCH,levitate_peakstar_en,levitate_peakstar_en,1
+Morrowind.esm,ENCH,GreaterDomination_en,GreaterDomination_en,2
+Morrowind.esm,ENCH,boneweave_en,boneweave_en,1
+Morrowind.esm,ENCH,bonedancer_en,bonedancer_en,1
+Morrowind.esm,ENCH,racerbeak_en,racerbeak_en,2
+Morrowind.esm,ENCH,nightwind_en,nightwind_en,2
+Morrowind.esm,ENCH,bonesore_en,bonesore_en,1
+Morrowind.esm,ENCH,protector_en,protector_en,1
+Morrowind.esm,ENCH,dire weakness to shock_EN,dire weakness to shock_EN,1
+Morrowind.esm,ENCH,dire weakness to poison_EN,dire weakness to poison_EN,1
+Morrowind.esm,ENCH,dire weakness to magicka_EN,dire weakness to magicka_EN,1
+Morrowind.esm,ENCH,dire weakness to frost_EN,dire weakness to frost_EN,1
+Morrowind.esm,ENCH,dire weakness to fire_EN,dire weakness to fire_EN,1
+Morrowind.esm,ENCH,we_shimsil_en,we_shimsil_en,2
+Morrowind.esm,ENCH,cl_ringofregeneration_en,cl_ringofregeneration_en,1
+Morrowind.esm,ENCH,spider venom_en,spider venom_en,1
+Morrowind.esm,ENCH,netch Venom_en,netch Venom_en,1
+Morrowind.esm,ENCH,shalk toxin_en,shalk toxin_en,1
+Morrowind.esm,ENCH,sunder_rev2_en,sunder_rev2_en,5
+Morrowind.esm,ENCH,markring_en,markring_en,1
+Morrowind.esm,ENCH,recallring_en,recallring_en,1
+Morrowind.esm,ENCH,fiend_tanto_en,fiend_tanto_en,2
+Morrowind.esm,ENCH,veloth's malison_en,veloth's malison_en,2
+Morrowind.esm,ENCH,Wrath of Magnus,Wrath of Magnus,2
+Morrowind.esm,ENCH,randagulf's agility,randagulf's agility,1
+Morrowind.esm,ENCH,Masque of Clavicus,Masque of Clavicus,1
+Morrowind.esm,ENCH,randagulf's strength,randagulf's strength,1
+Morrowind.esm,ENCH,grip of death,grip of death,2
+Morrowind.esm,ENCH,goldbrand,goldbrand,1
+Morrowind.esm,ENCH,tailored_trousers_EN,tailored_trousers_EN,1
+Morrowind.esm,ENCH,Right Hand of Zenithar_EN,Right Hand of Zenithar_EN,1
+Morrowind.esm,ENCH,Left Hand of Zenithar_EN,Left Hand of Zenithar_EN,1
+Morrowind.esm,ENCH,Zenithar_whispers_EN,Zenithar_whispers_EN,1
+Morrowind.esm,ENCH,resist paralysis_EN,resist paralysis_EN,1
+Morrowind.esm,ENCH,Marara's Boon,Marara's Boon,3
+Morrowind.esm,ENCH,lightofday_en,lightofday_en,4
+Morrowind.esm,ENCH,darksun_en,darksun_en,4
+Morrowind.esm,ENCH,fire_fathasa_unique_en,fire_fathasa_unique_en,1
+Morrowind.esm,ENCH,Crescent Moon,Crescent Moon,2
+Morrowind.esm,ENCH,slave_bracer_en,slave_bracer_en,1
+Morrowind.esm,ENCH,Spirit Warrior_en,Spirit Warrior_en,2
+Morrowind.esm,ENCH,Maran Blessing_EN,Maran Blessing_EN,4
+Morrowind.esm,ENCH,Stendarran Blessing_EN,Stendarran Blessing_EN,4
+Morrowind.esm,ENCH,Septim's Blessing_EN,Septim's Blessing_EN,4
+Morrowind.esm,ENCH,Akatosh's Blessing_EN,Akatosh's Blessing_EN,4
+Morrowind.esm,ENCH,bluebrand,bluebrand,3
+Morrowind.esm,ENCH,detect enchantment_en,detect enchantment_en,1
+Morrowind.esm,ENCH,cephalopod_HTNK_en,cephalopod_HTNK_en,2
+Morrowind.esm,ENCH,blood feast_en,blood feast_en,1
+Morrowind.esm,ENCH,health_en,health_en,1
+Morrowind.esm,ENCH,will_en,will_en,1
+Morrowind.esm,ENCH,equity_ring_en_unique,equity_ring_en_unique,2
+Morrowind.esm,ENCH,unity_amulet_en_unique,unity_amulet_en_unique,8
+Morrowind.esm,ENCH,surefeet_en_unique,surefeet_en_unique,2
+Morrowind.esm,ENCH,black_jinx_en_unique,black_jinx_en_unique,2
+Morrowind.esm,ENCH,dahrk_mezalf_en_unique,dahrk_mezalf_en_unique,4
+Morrowind.esm,ENCH,bound cuirass_effects_en,bound cuirass_effects_en,4
+Morrowind.esm,ENCH,bound boots_effect_en,bound boots_effect_en,1
+Morrowind.esm,ENCH,bound gauntlet_left_effect_en,bound gauntlet_left_effect_en,1
+Morrowind.esm,ENCH,bound gauntlet_right_effect_en,bound gauntlet_right_effect_en,1
+Morrowind.esm,ENCH,bound helm_effect_en,bound helm_effect_en,4
+Morrowind.esm,ENCH,bound shield_effect_en,bound shield_effect_en,1
+Morrowind.esm,ENCH,bound battle-axe_effect_en,bound battle-axe_effect_en,1
+Morrowind.esm,ENCH,bound dagger_effect_en,bound dagger_effect_en,1
+Morrowind.esm,ENCH,bound longbow_effect_en,bound longbow_effect_en,1
+Morrowind.esm,ENCH,bound longsword_effect_en,bound longsword_effect_en,1
+Morrowind.esm,ENCH,bound mace_effect_en,bound mace_effect_en,1
+Morrowind.esm,ENCH,bound spear_effect_en,bound spear_effect_en,1
+Morrowind.esm,ENCH,sc_icarianflight_en,sc_icarianflight_en,1
+Morrowind.esm,ENCH,Glory_left_en,Glory_left_en,1
+Morrowind.esm,ENCH,Glory_right_en,Glory_right_en,1
+Morrowind.esm,ENCH,arobar_amulet_en_uniq,arobar_amulet_en_uniq,2
+Morrowind.esm,ENCH,foe-quern_EN,foe-quern_EN,1
+Morrowind.esm,ENCH,foe-grinder_EN,foe-grinder_EN,1
+Morrowind.esm,ENCH,veloth's judgement_unique,veloth's judgement_unique,3
+Morrowind.esm,ENCH,gem_feeding_en,gem_feeding_en,1
+Morrowind.esm,ENCH,telekinesis_en,telekinesis_en,1
+Morrowind.esm,ENCH,devil's bite_en,devil's bite_en,2
+Morrowind.esm,ENCH,sc_ekashslocksplitter_en,sc_ekashslocksplitter_en,1
+Morrowind.esm,ENCH,paralysis_curse_unique_en,paralysis_curse_unique_en,2
+Morrowind.esm,ENCH,augustusamulet_en_unique,augustusamulet_en_unique,4
+Morrowind.esm,ENCH,redasAxe_en,redasAxe_en,1
+Morrowind.esm,ENCH,redasRobe_en,redasRobe_en,2
+Morrowind.esm,ENCH,sc_messenger_en,sc_messenger_en,1
+Morrowind.esm,ENCH,we_soultrap_en,we_soultrap_en,1
+Morrowind.esm,ENCH,skullcrusher_en,skullcrusher_en,2
+Morrowind.esm,ENCH,shoesstrilms_en,shoesstrilms_en,2
+Tribunal.esm,SPEL,dread curse: health,Dread Curse: Health,1
+Tribunal.esm,SPEL,almalexia's grace,Almalexia's Grace,1
+Tribunal.esm,SPEL,regenerate [ability],Regenerate,1
+Tribunal.esm,SPEL,Royal_Blood,Royal Blood,4
+Tribunal.esm,SPEL,Royal_Resistance,Royal Resistance,6
+Tribunal.esm,SPEL,blood curse: fatigue,Blood Curse: Fatigue,1
+Tribunal.esm,SPEL,resist paralysis_50,Resist Paralysis,1
+Tribunal.esm,SPEL,resist fire_100,Resist Fire,1
+Tribunal.esm,SPEL,Her_Mirror,Her Mirror,8
+Tribunal.esm,SPEL,Her_Hand,Her Hand,8
+Tribunal.esm,SPEL,her_ironskin,Her Ironskin,4
+Tribunal.esm,SPEL,her_tamed_lightning,Her Tamed Lightning,1
+Tribunal.esm,SPEL,Her_reflected_glory,Her Reflected Glory,1
+Tribunal.esm,SPEL,trap_fire_killer,Master Fire Trap,1
+Tribunal.esm,SPEL,trap_frost_killer,Master Frost Trap,1
+Tribunal.esm,SPEL,trap_shock_killer,Master Shock Trap,1
+Tribunal.esm,SPEL,trap_poison_killer,Master Poison Trap,1
+Tribunal.esm,SPEL,almalexia's blessing,Almalexia's Blessing,1
+Tribunal.esm,SPEL,resist paralysis_100,Resist Paralysis,1
+Tribunal.esm,SPEL,resist normal weapons_50,Resist Normal Weapons,1
+Tribunal.esm,SPEL,prox_mine_fire,Proximity Mine Fire,1
+Tribunal.esm,SPEL,prox_mine_frost,Proximity Mine Frost,1
+Tribunal.esm,SPEL,prox_mine_shock,Proximity Mine Shock,1
+Tribunal.esm,SPEL,prox_mine_poison,Proximity Mine Poison,1
+Tribunal.esm,SPEL,prox_mine_life,Proximity Mine Life,1
+Tribunal.esm,SPEL,relvel_damage,Gedna's Damage,3
+Tribunal.esm,SPEL,relvel_shield,Gedna's Barrier,1
+Tribunal.esm,SPEL,relvel_regenerate,Gedna's Refill,3
+Tribunal.esm,SPEL,proj_trap_spell,Projectile Trap Spell,2
+Tribunal.esm,SPEL,heavy_eyes_unique,Harthoon's Heavy Eyes,2
+Tribunal.esm,SPEL,fireball_bar_uni,Barenziah's Fire,1
+Tribunal.esm,SPEL,gaenor_spell,Gaenor's Escape,2
+Tribunal.esm,SPEL,crimson_plague,Crimson Plague,5
+Tribunal.esm,SPEL,shockimperfect,Fabricant Shock,2
+Tribunal.esm,SPEL,rotbone,Rotbone,1
+Tribunal.esm,SPEL,Her_Hand_2,Her Hand,8
+Tribunal.esm,SPEL,Her_Mirror_2,Her Mirror,7
+Tribunal.esm,SPEL,gaenor_abilities,Gaenor's Abilities,4
+Tribunal.esm,SPEL,almalexia's shield,Almalexia's Shield,4
+Tribunal.esm,SPEL,grace of almsivi,Grace of Almsivi,3
+Tribunal.esm,SPEL,almalexia's light,Almalexia's Light,8
+Tribunal.esm,SPEL,dire shockball,Dire Shockball,1
+Tribunal.esm,SPEL,almalexia's wrath,Almalexia's Wrath,3
+Tribunal.esm,SPEL,regen_imperfect,Rebuild,2
+Tribunal.esm,SPEL,her_protection,Her Guard Against Terror,1
+Tribunal.esm,ENCH,viper_enu,viper_enu,1
+Tribunal.esm,ENCH,Flensing,Flensing,2
+Tribunal.esm,ENCH,axe_elanande_en,axe_elanande_en,1
+Tribunal.esm,ENCH,robe_elanande_en,robe_elanande_en,1
+Tribunal.esm,ENCH,sword_soscean_en,sword_soscean_en,1
+Tribunal.esm,ENCH,cuirass_soscean_en,cuirass_soscean_en,1
+Tribunal.esm,ENCH,am_verbosity_en,am_verbosity_en,1
+Tribunal.esm,ENCH,spite_en,spite_en,2
+Tribunal.esm,ENCH,King's_Oath_EN,King's_Oath_EN,3
+Tribunal.esm,ENCH,her curiass_EN,her curiass_EN,1
+Tribunal.esm,ENCH,her greaves_EN,her greaves_EN,1
+Tribunal.esm,ENCH,her helm_EN,her helm_EN,1
+Tribunal.esm,ENCH,her right pauldron_EN,her right pauldron_EN,1
+Tribunal.esm,ENCH,her left pauldron_EN,her left pauldron_EN,1
+Tribunal.esm,ENCH,her right gauntlet_EN,her right gauntlet_EN,1
+Tribunal.esm,ENCH,her left gauntlet_EN,her left gauntlet_EN,1
+Tribunal.esm,ENCH,her boot_EN,her boot_EN,1
+Tribunal.esm,ENCH,her scimitar_EN,her scimitar_EN,4
+Tribunal.esm,ENCH,her dart_EN,her dart_EN,7
+Tribunal.esm,ENCH,King's_Oath_PC_EN,King's_Oath_PC_EN,3
+Tribunal.esm,ENCH,mace_salandas_en,mace_salandas_en,2
+Tribunal.esm,ENCH,amulet_salandas_en,amulet_salandas_en,2
+Tribunal.esm,ENCH,spear_uvenim_en,spear_uvenim_en,2
+Tribunal.esm,ENCH,helm_uvenim_en,helm_uvenim_en,1
+Tribunal.esm,ENCH,amulet_gaenor_en,amulet_gaenor_en,1
+Tribunal.esm,ENCH,bipolar blade_en,bipolar blade_en,2
+Tribunal.esm,ENCH,mace_slurring_en,mace_slurring_en,1
+Tribunal.esm,ENCH,black_dart_EN,black_dart_EN,1
+Tribunal.esm,ENCH,carmine_dart_EN,carmine_dart_EN,2
+Tribunal.esm,ENCH,bleeder_dart_EN,bleeder_dart_EN,1
+Tribunal.esm,ENCH,belt_goval_en,belt_goval_en,2
+Tribunal.esm,ENCH,helseth_ring_en,helseth_ring_en,5
+Tribunal.esm,ENCH,ebony_arrow_sadri_en,ebony_arrow_sadri_en,2
+Tribunal.esm,ENCH,stendarr_hammer_en,stendarr_hammer_en,2
+Tribunal.esm,ENCH,dwrv_dart_area_shock,dwrv_dart_area_shock,1
+Tribunal.esm,ENCH,mazedband,mazedband,1
+Tribunal.esm,ENCH,nerevar_blade,nerevar_blade,1
+Tribunal.esm,ENCH,db_poison,db_poison,2
+Tribunal.esm,ENCH,her shield_en,her shield_en,1
+Tribunal.esm,ENCH,robe_lich_en,robe_lich_en,2
+Tribunal.esm,ENCH,sc_chridittespanacea_en,sc_chridittespanacea_en,1
+Tribunal.esm,ENCH,almalexia's blessing_en,almalexia's blessing_en,2
+Tribunal.esm,ENCH,helseth's collar_en,helseth's collar_en,3
+Tribunal.esm,ENCH,durgok's shield,durgok's shield,3
+Tribunal.esm,ENCH,dagger_symmachus_en,dagger_symmachus_en,3
+Tribunal.esm,ENCH,almalexia_blade,almalexia_blade,1
+Bloodmoon.esm,SPEL,hroldar_death,Hroldar's Death Blast,1
+Bloodmoon.esm,SPEL,Ulfgar_Ghost_sp,Ulfgar Ghost,1
+Bloodmoon.esm,SPEL,ulfgar_ghost_ring,Ulfgar's Death Blast,1
+Bloodmoon.esm,SPEL,stone_erlendr,Erlendr's Speed,1
+Bloodmoon.esm,SPEL,stone_ulfgar,Ulfgar's Strength,1
+Bloodmoon.esm,SPEL,stone_hunroor,Hunroor's Agility,1
+Bloodmoon.esm,SPEL,stone_nikulas,Nikulas's Personality,1
+Bloodmoon.esm,SPEL,immune to paralysis,Immune to Paralysis,1
+Bloodmoon.esm,SPEL,snowshield,Snow Shield,1
+Bloodmoon.esm,SPEL,hrothmund blessing,Hrothmund's Blessing,2
+Bloodmoon.esm,SPEL,colony_rug,Trespasser's Bane,3
+Bloodmoon.esm,SPEL,werewolf blood,Sanies Lupinus,1
+Bloodmoon.esm,SPEL,werewolf hunger,Weak From Bloodlust,2
+Bloodmoon.esm,SPEL,touchdrain agility,TouchDrain Agility,1
+Bloodmoon.esm,SPEL,glenmoril_ring,Glenmoril Witch Teleport,2
+Bloodmoon.esm,SPEL,werewolf_ritual_ring,Werewolf Transformation,1
+Bloodmoon.esm,SPEL,werewolf vision,Eye of the Wolf,2
+Bloodmoon.esm,SPEL,werewolf regeneration,Spirit of the Wolf,1
+Bloodmoon.esm,SPEL,BM_bearregen_unique,Regeneration,1
+Bloodmoon.esm,SPEL,bm_draugr_curse,Eddard's Wrath,2
+Bloodmoon.esm,SPEL,brittlewind,Brittlewind,3
+Bloodmoon.esm,SPEL,BM_resistpara_UNIQUE,Resist Paralysis,1
+Bloodmoon.esm,SPEL,BM_summonwolf,Call Wolf,1
+Bloodmoon.esm,SPEL,BM_summonbear,Call Bear,1
+Bloodmoon.esm,SPEL,bm_summonbonewolf,Summon Bonewolf,1
+Bloodmoon.esm,SPEL,BM_paralyze_hirc,Hunter's Venom,2
+Bloodmoon.esm,SPEL,bm_strresist,Hircine Resists1,6
+Bloodmoon.esm,SPEL,bm_spdresist,Hircine Resists1,7
+Bloodmoon.esm,SPEL,bm_huntresist,Hircine Resists1,7
+Bloodmoon.esm,SPEL,bm_fireregen,Icy Blood,1
+Bloodmoon.esm,SPEL,bm_frstgnt,Karstaag Resists1,6
+Bloodmoon.esm,SPEL,bm_hunterwind,Hunter's Wind,1
+Bloodmoon.esm,SPEL,werewolf resists,Werewolf Resistances,2
+Bloodmoon.esm,ENCH,deepfreeze_en,deepfreeze_en,2
+Bloodmoon.esm,ENCH,mantle_woe_en,mantle_woe_en,5
+Bloodmoon.esm,ENCH,snowprince_en,snowprince_en,3
+Bloodmoon.esm,ENCH,infectious charm_en,infectious charm_en,3
+Bloodmoon.esm,ENCH,honorguard_en,honorguard_en,2
+Bloodmoon.esm,ENCH,sc_Chappy_sniper_test_en,sc_Chappy_sniper_test_en,3
+Bloodmoon.esm,ENCH,lightning strike_en,lightning strike_en,1
+Bloodmoon.esm,ENCH,snow shield,snow shield,1
+Bloodmoon.esm,ENCH,sc_savagetyranny_en,sc_savagetyranny_en,1
+Bloodmoon.esm,ENCH,bm_hunter_axe,bm_hunter_axe,3
+Bloodmoon.esm,ENCH,detect animal eddard,detect animal eddard,1
+Bloodmoon.esm,ENCH,frost bolt_eddard,frost bolt_eddard,1
+Bloodmoon.esm,ENCH,seasplitter_en,seasplitter_en,1
+Bloodmoon.esm,ENCH,tracker longsword,tracker longsword,1
+Bloodmoon.esm,ENCH,poison arrow_en,poison arrow_en,2
+Bloodmoon.esm,ENCH,paralysis weapon,paralysis weapon,1
+Bloodmoon.esm,ENCH,bloodletting_en,bloodletting_en,1
+Bloodmoon.esm,ENCH,bearkind,bearkind,3
+Bloodmoon.esm,ENCH,severedleg_en,severedleg_en,3
+Bloodmoon.esm,ENCH,whitewalker_en,whitewalker_en,4
+Bloodmoon.esm,ENCH,roguenecro_en,roguenecro_en,2
+Bloodmoon.esm,ENCH,winterwound_en,winterwound_en,2
+Bloodmoon.esm,ENCH,BM_Heartfang,BM_Heartfang,2
+Bloodmoon.esm,ENCH,BM_icefire,BM_icefire,2
+Bloodmoon.esm,ENCH,bm bloodaxe,bm bloodaxe,2
+Bloodmoon.esm,ENCH,chieftainblade_en,chieftainblade_en,3
+Bloodmoon.esm,ENCH,bm_mace,bm_mace,1
+Bloodmoon.esm,ENCH,bm_aesliip,bm_aesliip,2
+Bloodmoon.esm,ENCH,bm_wolfspirit,bm_wolfspirit,2
+Bloodmoon.esm,ENCH,lucky_break_en,lucky_break_en,1
+Bloodmoon.esm,ENCH,restoration_en,restoration_en,8
+Bloodmoon.esm,ENCH,sc_bodily_restoration_en,sc_bodily_restoration_en,8
+Bloodmoon.esm,ENCH,frostgore_en,frostgore_en,1
+Bloodmoon.esm,ENCH,shadowstrike_en,shadowstrike_en,2
+Bloodmoon.esm,ENCH,treachery_en,treachery_en,1
+Bloodmoon.esm,ENCH,deceit_en,deceit_en,1
+Bloodmoon.esm,ENCH,bm_arrowslay_en,bm_arrowslay_en,1
+Bloodmoon.esm,ENCH,deadlyslay_en,deadlyslay_en,2
+Bloodmoon.esm,ENCH,bm_hunterspear,bm_hunterspear,3
+Bloodmoon.esm,ENCH,bm_amulstr,bm_amulstr,2
+Bloodmoon.esm,ENCH,bm_amulspd,bm_amulspd,3
+Bloodmoon.esm,ENCH,wolfwalking_en,wolfwalking_en,2

@@ -1,0 +1,10 @@
+{
+  "mic_target_mode": "open",
+  "text_input_enabled": true,
+  "dialogue_chat_voice": true,
+  "mic_ready_icon": true,
+  "show_active_npc_name": true,
+  "generated_names_enabled": true,
+  "creature_speech": "all",
+  "mwse_text_encoding": "cp1252"
+}

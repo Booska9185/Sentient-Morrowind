@@ -1,0 +1,33 @@
+# Secrets & local user overrides
+.env
+.env.*
+
+# Logs, caches, and runtime state
+*.log
+*.log.*
+*.db
+*.sqlite*
+*.pyc
+*.pyo
+*.tmp
+__pycache__/
+.pytest_cache/
+Saves/
+worlds/
+map_cache/
+daemon_ready.json
+.sentient_launcher.json
+supervisor_status.json
+openmw.log
+
+# Compiled binaries, archives, and copyrighted Bethesda assets
+*.esm
+*.bsa
+*.exe
+*.dll
+*.zip
+*.7z
+*.rar
+
+# Release output artifacts (uploaded to GitHub Releases instead)
+Sentient Morrowind Public Updates/

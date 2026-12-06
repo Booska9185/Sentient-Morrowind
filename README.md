@@ -1,0 +1,65 @@
+# Sentient Morrowind 5.0
+
+**Dual-Engine Living World AI & Live 3D Map for OpenMW (0.51 / 0.52+) and Original Morrowind + MGE XE + MWSE 2.1**
+
+One unified AI overhaul across both engines featuring cloned Morrowind voices, `* Chat *` inside Morrowind's vanilla dialogue menu, save-synchronized branching memories, group radiant scenes, local ESM/ESP lore indexing, gameplay actions & parley, and a live 3D World & Local Map in the Web Control Panel (`http://127.0.0.1:50008`).
+
+---
+
+## Downloads & Installation
+
+### Option 1: Standalone Windows One-Click Bundle (Easiest — Python Included)
+1. Download **`Sentient Morrowind-5.0-One-Click.zip`** from [**GitHub Releases**](../../releases).
+2. Extract the **entire** archive to any folder and double-click **`Install Sentient.cmd`**.
+   - Unpacks an unmodified official Python Software Foundation `3.12.10` runtime once into `%LOCALAPPDATA%\Sentient\python-3.12.10` (never alters Windows `PATH` or any existing Python installation).
+   - Auto-detects Steam, GOG, Epic, or custom Morrowind folders.
+   - Lets you choose **OpenMW** or **Original Morrowind + MWSE**.
+   - Creates `.env` cleanly on first install without overwriting saves or settings.
+   - Installs the **Sentient Startup** plugin in Mod Organizer 2 (if MO2 manages the game) and adds a **Play Sentient Morrowind** desktop shortcut.
+3. Enable `Sentient_Morrowind_Chat.esp` (plus `sentient_morrowind.omwscripts` in OpenMW Launcher). Do not enable Living Morrowind's chat plugin alongside Sentient.
+4. Click **Play Sentient Morrowind** on your desktop (or launch through MO2 after restarting MO2 once).
+
+### Option 2: Nexus Mods Pure-Source Edition (Zero `.cmd` / `.exe` / `.dll` / Nested `.zip`)
+1. Download **`Sentient_Morrowind_Public_Release 5.0.zip`** from Nexus Mods (or GitHub Releases), or clone this repository.
+2. Install standard **Python 3.10+** from [python.org](https://www.python.org/downloads/) (tick **"Add python.exe to PATH"** on Windows).
+   - All Sentient Morrowind code uses Python's **standard library only** — zero `pip install` commands required for the core daemon, Control Panel, or Live 3D Map.
+3. Double-click **`sentient_morrowind_setup.pyw`** and follow the same guided installer.
+
+### Option 3: MO2 / Vortex / Manual / Linux & Steam Deck (OpenMW)
+- **MO2 / Vortex / Manual:** Install into your Morrowind folder (keeping `main.py` and `Data Files/scripts/sentient_morrowind/` together for OpenMW IPC). If running `main.py` outside MO2 without the Startup plugin, add `python.exe` and `pythonw.exe` to MO2 **Settings -> Workarounds -> Executables Blacklist** so memories stay in your game folder.
+- **Linux / Steam Deck (OpenMW):** Run `python3 main.py` from your Morrowind directory before starting OpenMW (standard Python 3.10+ only).
+
+See [`README_INSTALL.txt`](README_INSTALL.txt) and [`README_OPENMW.txt`](README_OPENMW.txt) for complete details.
+
+---
+
+## Hardware, Local/Cloud Models & Voice Options
+
+- **10–12 GB+ VRAM GPUs:** Uses `google/gemma-4-12b-qat` locally via LM Studio (`http://127.0.0.1:1234/v1`), llama.cpp, or Ollama.
+- **4–8 GB VRAM, Laptops & Integrated GPUs:** Untick automatic 12B model setup and choose any smaller 4B–8B local model, or set `API_PROVIDER=gemini` or `openrouter` in `.env` / Web Control Panel for **0 local VRAM**.
+- **Optional Cloned NPC Voices (XTTS v2):** Run `tools/voice-clone/setup_voice.py` (or tick the setup checkbox). Auto-detects **NVIDIA CUDA**, **AMD Radeon RX 6000/7000/9000 ROCm**, or **CPU**, and generates voice references locally from your own installed game files. Subtitles work immediately with or without XTTS.
+- **Optional Hands-Free Microphone (`[V]`):** Works with any local `whisper.cpp` HTTP `/inference` server on `http://127.0.0.1:8080`. All gameplay features work 100% keyboard-only.
+
+---
+
+## In-Game Controls (Identical on OpenMW & MWSE)
+
+| Key | Action |
+| :--- | :--- |
+| **`[K]`** | Make someone answer (who you're looking at, or best-placed NPC in front of you) |
+| **`[V]`** | Toggle hands-free microphone on/off (never turns itself off; coexists with radiant scenes) |
+| **`[Enter]`** | Open quick typing box outside menus |
+| **`[L]`** | Toggle ambient listening & radiant conversations on/off |
+| **`[O]`** | Speak an in-character line aloud; nearby NPCs may respond |
+| **`[Y]` / `[N]`** | Accept or decline offered items, gold, or parley requests |
+| **`* Chat *`** | Free-text AI dialogue bar directly inside Morrowind's normal dialogue menu |
+
+Live controls, hotkeys, language (`AI_REPLY_LANGUAGE`), creature rules, saves, lore, and the 3D Map live at **`http://127.0.0.1:50008`**.
+
+---
+
+## Security & Copyright Transparency
+
+- **Open source only:** Ships Python/Lua scripts, HTML/JSON configs, TGA HUD icons, pre-indexed canon metadata, `Sentient_Morrowind_Chat.esp`, and automated tests.
+- **Zero game assets or secrets:** Never ships Bethesda `.esm`/`.bsa` files, third-party mods, compiled binaries, `.env` keys, logs, saves, or local databases.
+- **Safety:** Zero `loadstring` / dynamic evaluation of LLM text on OpenMW or MWSE; quest items remain protected across both engines.
