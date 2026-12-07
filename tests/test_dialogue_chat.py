@@ -276,14 +276,14 @@ class ReleaseContentTests(unittest.TestCase):
                 layout = archive.read("Data Files/scripts/sentient_morrowind/chat_layout.json").decode("utf-8")
                 self.assertEqual(json.loads(layout), {"x": 0.15, "y": 0.5, "w": 0.7, "h": 0.45})
                 self.assertFalse(any(n.endswith((".env", ".log", ".dll", ".exe", ".cmd", ".bat", ".zip", ".7z", ".rar")) for n in names))
-                # Control Panel & 5.0 files ship cleanly in pure-source Nexus archive.
+                # Control Panel & 5.1 files ship cleanly in pure-source Nexus archive.
                 self.assertIn("sentient_core/panel.html", names)
                 self.assertIn("sentient_core/game_assets.py", names)
                 self.assertIn("sentient_core/presence.py", names)
                 self.assertIn("sentient_morrowind_setup.pyw", names)
                 self.assertIn("sentient_oneclick.py", names)
                 self.assertIn("sentient_mo2.py", names)
-        self.assertEqual(create_release_zip.RELEASE_VERSION, "5.0")
+        self.assertEqual(create_release_zip.RELEASE_VERSION, "5.1")
 
 
 @unittest.skipUnless(os.path.isfile(LUA_DLL), "OpenMW's lua51.dll (LuaJIT) is needed for the Lua syntax check")

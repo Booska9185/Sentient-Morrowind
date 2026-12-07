@@ -97,12 +97,5 @@ return {
                 setStandardAIEnabled(true)
             end
         end,
-        Sentient_ActorSayVoice = function(data)
-            if data and data.file and core and core.sound and core.sound.say then
-                pcall(function()
-                    core.sound.say(data.file, self.object or self)
-                end)
-            end
-        end,
     },
 }

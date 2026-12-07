@@ -1,5 +1,5 @@
 ================================================================================
-                        SENTIENT MORROWIND 5.0
+                        SENTIENT MORROWIND 5.1
              Dual-Engine Living World AI & Live 3D Map (OpenMW & MWSE)
 ================================================================================
 
@@ -15,12 +15,9 @@ Local Map in the Web Control Panel (http://127.0.0.1:50008).
 1. SYSTEM REQUIREMENTS & PC OPTIONS
 ================================================================================
 - OS / Python:
-  * Nexus Mods Edition (Pure Source): Standard Python 3.10+ (stdlib only; zero
-    pip dependencies for core AI, maps, and Control Panel). On Windows, tick
-    "Add python.exe to PATH" when installing Python from python.org.
-  * Standalone One-Click Bundle (External/GitHub): Includes bundled official
-    Python 3.12.10 runtime (runtime\sentient-python-3.12.10.zip); no system
-    Python needed.
+  * Windows 10/11: Standard Python 3.10+ from python.org (stdlib only; zero
+    pip dependencies for core AI, maps, and Control Panel). Tick "Add
+    python.exe to PATH" during installation.
   * Linux / Steam Deck (OpenMW): Any system Python 3.10+.
 - Game Engine (choose one):
   * OpenMW 0.51 or 0.52+ with Lua scripting enabled, OR
@@ -42,13 +39,9 @@ Local Map in the Web Control Panel (http://127.0.0.1:50008).
 2. INSTALLATION (ONE-CLICK OR MOD MANAGER / MANUAL)
 ================================================================================
 METHOD 1 — GUIDED SETUP WINDOW (Windows, Steam / GOG / Epic / Custom)
-1. Nexus Mods Edition: Install Python 3.10+ once (python.org, check "Add
-   python.exe to PATH"; zero pip installs), extract the archive, and
-   double-click:
+1. Install Python 3.10+ once (python.org, check "Add python.exe to PATH"; zero
+   pip installs), extract the archive, and double-click:
      sentient_morrowind_setup.pyw
-   (Standalone One-Click Bundle: extract and double-click Install Sentient.cmd —
-   unpacks private Python 3.12.10 to %LOCALAPPDATA%\Sentient\python-3.12.10
-   without touching system Python or PATH.)
 2. Choose your Morrowind folder (auto-detects Steam/GOG/Epic or use Browse) and
    select OpenMW or Original Morrowind + MWSE, then click
    "Install and prepare launcher".
@@ -108,8 +101,14 @@ All hotkeys, toggles, creature speech rules, AI provider, language, and
 Control Panel features can be changed live at http://127.0.0.1:50008.
 
 ================================================================================
-4. WHAT IS NEW & CORE FEATURES IN 5.0
+4. WHAT IS NEW & CORE FEATURES IN 5.1
 ================================================================================
+- Smooth, Uninterrupted NPC Voices & Reliable Hotkeys (New in 5.1):
+  Fixed duplicate OpenMW 3D voice dispatch that could restart/cut off lines
+  mid-sentence, paused subtitle/voice timers while browsing menus, raised
+  post-line pacing (+0.65s cushion + bounded voice hold on OpenMW & MWSE),
+  added retry-safe IPC response writes in mw_ipc.py, and fixed an unreachable
+  45s timeout so [V] and [O] never lock up waiting on a finished reply.
 - Live 3D World & Local Maps (Web Control Panel -> Map):
   Reads your own Morrowind/MO2 load order and BSAs/meshes cleanly with a 3D
   terrain & interior map, real-time player/NPC/creature tracking, door markers,

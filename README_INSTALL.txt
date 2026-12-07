@@ -1,4 +1,4 @@
-SENTIENT MORROWIND 5.0 - QUICK INSTALL
+SENTIENT MORROWIND 5.1 - QUICK INSTALL
 ======================================
 
 Works on BOTH OpenMW (0.51 / 0.52+) and Original Morrowind + MGE XE + MWSE 2.1.
@@ -6,8 +6,8 @@ All Python code uses Python's standard library only (zero pip installs needed
 for the core mod, live 3D maps, or Control Panel).
 
 
-OPTION A: EASY GUI INSTALL (NEXUS MODS EDITION — PURE SOURCE, NO BINARIES)
----------------------------------------------------------------------------
+OPTION A: EASY GUIDED INSTALL (WINDOWS)
+-------------------------------------
 1. Install official Python 3.10+ once from https://www.python.org/downloads/
    - On Windows, tick "Add python.exe to PATH" during installation.
    - Zero pip installs are needed (all Sentient code uses Python's standard
@@ -26,9 +26,6 @@ OPTION A: EASY GUI INSTALL (NEXUS MODS EDITION — PURE SOURCE, NO BINARIES)
          cloud APIs (Gemini / OpenRouter).
      [ ] Set up cloned NPC voices -> downloads Coqui XTTS (asks for CPML license
          acceptance) and builds voice clips from YOUR OWN Morrowind voice files.
-   * Standalone One-Click Bundle (External/GitHub): If your archive includes
-     Install Sentient.cmd and runtime\sentient-python-3.12.10.zip, double-click
-     Install Sentient.cmd instead (no separate Python download needed).
 3. Activate the mod plugins in your engine (once):
    - OpenMW: OpenMW Launcher -> Content Files -> enable BOTH:
        sentient_morrowind.omwscripts
@@ -84,16 +81,12 @@ HARDWARE, OS & VOICE OPTIONS (DIVERSE PCS)
 
 NEXUS MODS SAFETY & TRANSPARENCY
 --------------------------------
-- Shipped inside the Nexus Mods archive (Sentient_Morrowind_Public_Release 5.0.zip):
-  pure Python/Lua source scripts, default JSON configs, HUD status icons (.tga),
-  canon index CSV/JSON, Sentient_Morrowind_Chat.esp, and minimal VFS placeholder JSONs.
-  Zero .exe, .dll, .cmd, .bat, or nested .zip archives.
-- Optional Standalone One-Click archive (hosted separately on GitHub / external
-  mirror) adds Install Sentient.cmd, Play Sentient.cmd, and the unmodified
-  official Python Software Foundation 3.12.10 Windows runtime.
-- Never shipped in either edition: no Bethesda/copyrighted game assets, no
-  third-party mods, no compiled mod injectors, no API keys, no .env, logs,
-  saves, or DBs.
+- Shipped inside this archive: pure Python/Lua source scripts, default JSON
+  configs, HUD status icons (.tga), canon index CSV/JSON, Sentient_Morrowind_Chat.esp,
+  and minimal VFS placeholder JSONs. Zero .exe, .dll, .cmd, .bat, or nested .zip
+  archives.
+- Never shipped: no Bethesda/copyrighted game assets, no third-party mods, no
+  compiled mod injectors, no API keys, no .env, logs, saves, or DBs.
 - Internet downloads occur ONLY if you choose to leave LM Studio / AI model or
   cloned voice setup enabled during installation, or choose a cloud AI provider.
 

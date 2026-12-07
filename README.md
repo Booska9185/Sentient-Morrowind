@@ -1,4 +1,4 @@
-# Sentient Morrowind 5.0
+# Sentient Morrowind 5.1
 
 **Dual-Engine Living World AI & Live 3D Map for OpenMW (0.51 / 0.52+) and Original Morrowind + MGE XE + MWSE 2.1**
 
@@ -7,12 +7,16 @@ One unified AI overhaul across both engines featuring cloned Morrowind voices, `
 - **Community & Support Discord:** https://discord.gg/ahYdDkcdZ5
 - **Downloads & Releases:** https://github.com/Booska9185/Sentient-Morrowind/releases
 
+### What's New in 5.1
+- **Eliminated NPC Voice Cutoffs (OpenMW & MWSE):** Removed duplicate OpenMW 3D `Sentient_ActorSayVoice` dispatch (`sent_global.lua`), added menu-paused subtitle/voice timers with safety caps (`openmw_main.lua` and `MWSE/mods/core/main.lua`), and tuned playback pacing (`+0.65s` cushion) so back-to-back NPC lines finish naturally without cutting each other off.
+- **Bulletproof OpenMW IPC & `[V]` / `[O]` Hotkeys:** Added thread-locked `PermissionError` retries in `mw_ipc.py` (`_atomic_write`) and fixed the unreachable 45-second timeout in `openmw_main.lua`, preventing finished AI replies from stranding `isThinking` or locking `[V]` and `[O]`.
+
 ---
 
 ## Downloads & Installation
 
 ### Option 1: Standalone Windows One-Click Bundle (Easiest — Python Included)
-1. Download **`Sentient Morrowind-5.0-One-Click.zip`** from [**GitHub Releases**](../../releases).
+1. Download **`Sentient Morrowind-5.1-One-Click.zip`** from [**GitHub Releases**](../../releases).
 2. Extract the **entire** archive to any folder and double-click **`Install Sentient.cmd`**.
    - Unpacks an unmodified official Python Software Foundation `3.12.10` runtime once into `%LOCALAPPDATA%\Sentient\python-3.12.10` (never alters Windows `PATH` or any existing Python installation).
    - Auto-detects Steam, GOG, Epic, or custom Morrowind folders.
@@ -23,7 +27,7 @@ One unified AI overhaul across both engines featuring cloned Morrowind voices, `
 4. Click **Play Sentient Morrowind** on your desktop (or launch through MO2 after restarting MO2 once).
 
 ### Option 2: Nexus Mods Pure-Source Edition (Zero `.cmd` / `.exe` / `.dll` / Nested `.zip`)
-1. Download **`Sentient_Morrowind_Public_Release 5.0.zip`** from Nexus Mods (or GitHub Releases), or clone this repository.
+1. Download **`Sentient_Morrowind_Public_Release 5.1.zip`** from Nexus Mods (or GitHub Releases), or clone this repository.
 2. Install standard **Python 3.10+** from [python.org](https://www.python.org/downloads/) (tick **"Add python.exe to PATH"** on Windows).
    - All Sentient Morrowind code uses Python's **standard library only** — zero `pip install` commands required for the core daemon, Control Panel, or Live 3D Map.
 3. Double-click **`sentient_morrowind_setup.pyw`** and follow the same guided installer.

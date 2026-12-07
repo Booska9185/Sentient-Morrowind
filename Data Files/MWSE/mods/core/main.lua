@@ -2326,11 +2326,6 @@ local function playMWSEVoice(speakerRef, audioFile)
     local okSay = false
     pcall(function()
         if targetRef and targetRef ~= tes3.player then
-            -- Morrowind keeps one voiceover per actor; stop the previous line first so two
-            -- lines never overlap on the same mouth.
-            if SX.voicedRefs[targetRef] then
-                pcall(function() tes3.removeSound({ reference = targetRef }) end)
-            end
             tes3.say({
                 reference = targetRef,
                 soundPath = relPath,
@@ -2434,15 +2429,33 @@ local function ensureSubtitleTimer()
         type = timer.real,
         callback = function()
             local now = socket.gettime()
-            if activeSubtitleVisible and now >= activeSubtitleEnd then
+            local prevNow = SX.lastSubNow or now
+            SX.lastSubNow = now
+            local delta = math.max(0, now - prevNow)
+            local vanillaDialogueOpen = (not mwseDialogueChatActive)
+                and tes3ui.findMenu(tes3ui.registerID("MenuDialog")) ~= nil
+            if tes3.menuMode() and (not mwseDialogueChatActive) and (not vanillaDialogueOpen) then
+                if activeSubtitleEnd > 0 then activeSubtitleEnd = activeSubtitleEnd + delta end
+                if (SX.voiceHardEnd or 0) > 0 then SX.voiceHardEnd = SX.voiceHardEnd + delta end
+                return
+            end
+            if now >= activeSubtitleEnd then
+                if not SX.voiceHardEnd or now < SX.voiceHardEnd then
+                    for ref in pairs(SX.voicedRefs) do
+                        local ok, speaking = pcall(function()
+                            return ref.animationData and ref.animationData.lipsyncLevel >= 0
+                        end)
+                        if ok and speaking and ref ~= tes3.player then return end
+                    end
+                end
+                SX.voicedRefs = {}
+                SX.voiceHardEnd = 0
                 destroySubtitle()
             end
             local item = nil
             -- A vanilla dialogue window owns the scene: lines that are not part of a "* Chat *"
             -- session are dropped instead of being voiced under text they do not belong to.
-            local vanillaDialogueOpen = (not mwseDialogueChatActive)
-                and tes3ui.findMenu(tes3ui.registerID("MenuDialog")) ~= nil
-            while (not activeSubtitleVisible) and (#subtitleQueue > 0) and (item == nil) do
+            while now >= activeSubtitleEnd and (#subtitleQueue > 0) and (item == nil) do
                 local cand = table.remove(subtitleQueue, 1)
                 if vanillaDialogueOpen and not cand.isPlayer then
                     mwse.log("[SENTIENT_UI] Dropped queued line from '%s' (vanilla dialogue open)", tostring(cand.speaker))
@@ -2465,15 +2478,16 @@ local function ensureSubtitleTimer()
                     local _, words = item.text:gsub("%S+", "")
                     dur = math.max(2.6, math.min(9.0, (words or 4) * 0.42 + 1.1))
                 else
-                    dur = dur + 0.45
+                    dur = dur + 0.65
                 end
-                activeSubtitleEnd = now + dur
                 if not activeSubtitleNoStage then
                     stageMWSEConversationActors(item.actorRef)
                 end
                 if item.audioFile and item.audioFile ~= "" then
                     playMWSEVoice(item.actorRef, item.audioFile)
                 end
+                activeSubtitleEnd = socket.gettime() + dur
+                SX.voiceHardEnd = activeSubtitleEnd + 5.0
             elseif activeSubtitleVisible then
                 if not activeSubtitleNoStage then
                     stageMWSEConversationActors(activeConversationNPC or lastHeardMWSEActor)
@@ -2489,6 +2503,7 @@ end
 local function stopSubtitlesAndVoice()
     subtitleQueue = {}
     activeSubtitleEnd = 0
+    SX.voiceHardEnd = 0
     activeSubtitleNoStage = false
     destroySubtitle()
     SX.stopVoices()

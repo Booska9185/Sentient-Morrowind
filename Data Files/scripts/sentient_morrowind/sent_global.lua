@@ -183,9 +183,6 @@ return {
                         print(string.format("[SENTIENT_GLOBAL] core.sound.say invoked for '%s' with '%s'", tostring(target.recordId or target), tostring(file)))
                     end)
                 end
-                pcall(function()
-                    target:sendEvent("Sentient_ActorSayVoice", { file = file })
-                end)
             end
         end,
 

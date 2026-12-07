@@ -727,6 +727,7 @@ local function stopActiveVoiceAndSubtitles()
     stopCurrentAudio()
     subtitleQueue = {}
     activeSubtitleEnd = 0
+    SX.voiceHardEnd = 0
     destroySubtitle()
 end
 
@@ -790,9 +791,18 @@ local function playAmbientOrHostAudio(audioFile)
     end
 end
 
-local function playVoiceFile(actorRef, audioFile)
+local function isVoicePlaying(actor, file)
+    local ok, playing = pcall(function()
+        if actor then
+            return core.sound.isSayActive(actor)
+        end
+        return ambient and (ambient.isSayActive() or ambient.isSoundFilePlaying(file))
+    end)
+    return ok and playing == true
+end
+
+local function playVoiceFile(actorRef, audioFile, duration)
     if not voiceEnabled or not audioFile or audioFile == "" then return end
-    stopCurrentAudio()
     currentPlayingVoice = audioFile
     if actorRef and not isPlayerActor(actorRef) then
         local targetObj = actorRef.object or actorRef
@@ -804,7 +814,8 @@ local function playVoiceFile(actorRef, audioFile)
         pendingVoiceCheck = {
             actor   = targetObj,
             file    = audioFile,
-            checkAt = core.getRealTime() + 0.12,
+            checkAt = core.getRealTime() + 0.25,
+            duration = duration,
         }
     else
         playAmbientOrHostAudio(audioFile)
@@ -4110,24 +4121,45 @@ end
 -- subtitle, then show/voice the next queued line. (Kept out of onFrame: LuaJIT caps a
 -- function at 60 upvalues and onFrame was already at 59.)
 local function advanceSubtitleQueue(now)
-    if pendingVoiceCheck and now >= pendingVoiceCheck.checkAt then
+    local prevNow = SX.lastSubNow or now
+    SX.lastSubNow = now
+    local delta = math.max(0, now - prevNow)
+    local curMode = nil
+    pcall(function() if UI.getMode then curMode = UI.getMode() end end)
+    if curMode ~= nil and curMode ~= "Dialogue" and not dialogueChat.isActive() then
+        if activeSubtitleEnd > 0 then activeSubtitleEnd = activeSubtitleEnd + delta end
+        if (SX.voiceHardEnd or 0) > 0 then SX.voiceHardEnd = SX.voiceHardEnd + delta end
+        if pendingVoiceCheck and pendingVoiceCheck.checkAt then
+            pendingVoiceCheck.checkAt = pendingVoiceCheck.checkAt + delta
+        end
+        return
+    end
+
+    if pendingVoiceCheck then
+        if now < pendingVoiceCheck.checkAt then return end
         local pvc = pendingVoiceCheck
         pendingVoiceCheck = nil
-        local sayActive = false
-        pcall(function()
-            if core.sound and core.sound.isSayActive and pvc.actor then
-                sayActive = core.sound.isSayActive(pvc.actor)
-            end
-        end)
-        if not sayActive then
+        if not isVoicePlaying(pvc.actor, pvc.file) and not (ambient and ambient.isSayActive and ambient.isSayActive()) then
+            currentVoiceActor = nil
             playAmbientOrHostAudio(pvc.file)
+            activeSubtitleEnd = now + (pvc.duration or 3.0)
+            SX.voiceHardEnd = activeSubtitleEnd + 5.0
         end
     end
 
-    if subtitleElement and now >= activeSubtitleEnd then
+    if now < activeSubtitleEnd then return end
+    if currentPlayingVoice and isVoicePlaying(currentVoiceActor, currentPlayingVoice)
+       and (not SX.voiceHardEnd or now < SX.voiceHardEnd) then
+        return
+    end
+    currentPlayingVoice = nil
+    currentVoiceActor = nil
+    if activeSubtitleEnd > 0 then
+        activeSubtitleEnd = 0
+        SX.voiceHardEnd = 0
         destroySubtitle()
     end
-    local item = (not subtitleElement) and popNextAudibleSubtitle() or nil
+    local item = popNextAudibleSubtitle()
     if item then
         renderSubtitle(item.speaker, item.text, item.isPlayer)
         if (not item.isPlayer) and item.actorRef and isLivingActor(item.actorRef) then
@@ -4138,14 +4170,15 @@ local function advanceSubtitleQueue(now)
             local words = select(2, item.text:gsub("%S+", ""))
             dur = math.max(2.6, math.min(9.0, (words or 4) * 0.42 + 1.1))
         else
-            dur = dur + 0.45
+            dur = dur + 0.65
         end
         activeSubtitleEnd = now + dur
+        SX.voiceHardEnd = activeSubtitleEnd + 5.0
         if not item.noStage then
             stageConversationForSpeaker(item.actorRef, dur + 4.0)
         end
         if item.audioFile and item.audioFile ~= "" then
-            playVoiceFile(item.actorRef, item.audioFile)
+            playVoiceFile(item.actorRef, item.audioFile, dur)
         end
     end
 end
@@ -4301,6 +4334,7 @@ return {
                 local pollNow = core.getRealTime()
                 if pollNow - ipcPollAccum >= 0.10 then
                     ipcPollAccum = pollNow
+                    local handledFinal = false
                     local data = sentIPC.readResponseFile()
                     if data then
                         local decoded = sentIPC.decodeJSON(data)
@@ -4325,6 +4359,7 @@ return {
                             end
                             local isFinal = (not decoded) or (decoded.done ~= false) or (decoded.status ~= nil) or (decoded.transcript ~= nil) or (decoded.error ~= nil)
                             if isFinal then
+                                handledFinal = true
                                 local cb = pendingCallback
                                 pendingCallback = nil
                                 currentReqId = ""
@@ -4332,7 +4367,8 @@ return {
                                 cb(data, nil, decoded)
                             end
                         end
-                    elseif thinkingStartTime and (os.time() - thinkingStartTime > 45) then
+                    end
+                    if (not handledFinal) and thinkingStartTime and (os.time() - thinkingStartTime > 45) then
                         local cb = pendingCallback
                         pendingCallback = nil
                         currentReqId = ""

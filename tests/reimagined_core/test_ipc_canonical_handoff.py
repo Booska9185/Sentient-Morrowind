@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import mw_ipc
 
@@ -32,6 +36,26 @@ class CanonicalIpcHandoffTests(unittest.TestCase):
         self.assertEqual(result["event_type"], "request.observation")
         self.assertEqual(result["canonical"]["observations"]["location"]["cell"], "Seyda Neen")
         self.assertIsNone(mw_ipc.consume_canonical_context("ipc-1"))
+
+    def test_atomic_write_retries_permission_error_and_cleans_temp(self) -> None:
+        real_replace = os.replace
+        calls = 0
+
+        def flaky_replace(src: str, dst: str) -> None:
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise PermissionError("locked by OpenMW VFS")
+            real_replace(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "ai_response.json"
+            payload = '{"done": true, "request_id": "ipc-retry"}'
+            with mock.patch("mw_ipc.os.replace", side_effect=flaky_replace), mock.patch("mw_ipc.time.sleep"):
+                mw_ipc._atomic_write(str(target), payload)
+            self.assertEqual(calls, 3)
+            self.assertEqual(target.read_text(encoding="utf-8"), payload)
+            self.assertEqual(list(Path(tmpdir).glob("*.tmp_*")), [])
 
 
 if __name__ == "__main__":

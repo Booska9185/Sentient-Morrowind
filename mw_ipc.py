@@ -305,21 +305,47 @@ def file_ipc_watcher_thread(api_key: str, model_name: str) -> None:
         time.sleep(0.05)
 
 
+_atomic_write_lock = threading.Lock()
+
+
 def _atomic_write(path: str, content: str, silent: bool = False) -> None:
-    tmp = path + f".tmp_{os.getpid()}"
-    try:
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.replace(tmp, path)
-    except Exception as exc:
-        if not silent:
-            print(f"[MW IPC WARNING] atomic write failed for {path}: {exc}")
+    tmp = f"{path}.tmp_{os.getpid()}_{threading.get_ident()}"
+    with _atomic_write_lock:
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
                 f.write(content)
-        except Exception:
-            pass
+            last_exc: Exception | None = None
+            for attempt in range(60):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError as exc:
+                    last_exc = exc
+                    time.sleep(0.015)
+            if last_exc is not None:
+                raise last_exc
+        except Exception as exc:
+            if not silent:
+                print(f"[MW IPC WARNING] atomic write failed for {path}: {exc}")
+            for attempt in range(10):
+                try:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(content)
+                    return
+                except PermissionError:
+                    time.sleep(0.02)
+                except Exception as direct_exc:
+                    if not silent:
+                        print(f"[MW IPC WARNING] direct write failed for {path}: {direct_exc}")
+                    return
+            print(f"[MW IPC WARNING] failed to publish response to {path} after retries: {exc}")
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
 
 
 # ── OpenMW log-watcher path ───────────────────────────────────────────────────
