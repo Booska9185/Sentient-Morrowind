@@ -2782,7 +2782,10 @@ class WebControlPanelServer:
                         self._send_html(_DASHBOARD_HTML)
                     elif path.startswith("/asset/"):
                         asset_key = unquote(path[len("/asset/"):]).strip("/")
-                        png = panel_art.png(asset_key)
+                        if asset_key.lower().startswith("raw/textures/"):
+                            png = backend.game_icon(asset_key[len("raw/"):])
+                        else:
+                            png = panel_art.png(asset_key)
                         if png is None:
                             self.send_response(404)
                             self.send_header("Content-Type", "image/png")
@@ -2841,6 +2844,18 @@ class WebControlPanelServer:
                         self._send_json_gz(atlas.shapes(ids) if atlas.ready() else {
                             "shapes": {}, "pending": len(ids),
                         })
+                    elif path == "/api/map/ground":
+                        try:
+                            gx = int((qs.get("x") or [""])[0])
+                            gy = int((qs.get("y") or [""])[0])
+                        except ValueError:
+                            blob = None
+                        else:
+                            blob = backend.live_map.ground((qs.get("w") or [""])[0], gx, gy)
+                        if blob is None:
+                            self._send_json({"error": "Ground tile not found"}, status=404)
+                        else:
+                            self._send_bytes(blob, "application/octet-stream")
                     elif path == "/api/map/terrain":
                         atlas = backend.live_map
                         world_id = (qs.get("w") or [""])[0]

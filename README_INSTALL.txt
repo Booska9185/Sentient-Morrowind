@@ -1,4 +1,4 @@
-SENTIENT MORROWIND 5.1 - QUICK INSTALL
+SENTIENT MORROWIND 5.2 - QUICK INSTALL
 ======================================
 
 Works on BOTH OpenMW (0.51 / 0.52+) and Original Morrowind + MGE XE + MWSE 2.1.

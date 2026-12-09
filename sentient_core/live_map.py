@@ -31,7 +31,8 @@ CELL = 8192
 GRID = 65
 LOCAL_GRID = 33
 LOCAL_R = 1
-TERRAIN_COLOR_VERSION = 2
+GROUND_DETAIL_SIZE = 512
+TERRAIN_COLOR_VERSION = 3
 SEEN_REACH = 9000
 BASE_TYPES = (b"STAT", b"DOOR", b"ACTI", b"CONT")
 DEFAULT_BOUNDS = (-64, -64, 0, 64, 64, 128)
@@ -271,14 +272,18 @@ class LandPalette:
     def texture(self, name: str) -> tuple[int, int, int]:
         return self.textures.color(name)
 
+    def tile_path(self, plugin: str, raw: int) -> str:
+        if raw:
+            name = self.ltex.get((plugin, raw - 1))
+            if not name:
+                names = self.by_index.get(raw - 1)
+                name = names[-1] if names else ""
+            if name:
+                return name
+        return "_land_default.dds"
+
     def tile(self, plugin: str, raw: int) -> tuple[int, int, int]:
-        if raw == 0:
-            return self.texture("_land_default.dds")
-        name = self.ltex.get((plugin, raw - 1))
-        if name is None:
-            names = self.by_index.get(raw - 1)
-            name = names[-1] if names else ""
-        return self.texture(name) if name else self.texture("_land_default.dds")
+        return self.texture(self.tile_path(plugin, raw))
 
     def cell(self, index: "MapIndex", grid: tuple[int, int]) -> Tes3LandColors | None:
         vclr = index.land_color.get(grid)
@@ -522,7 +527,7 @@ def _signature(order: list[tuple[str, Path]]) -> str:
 SHAPE_RES = 112
 SHAPE_MIN_CELL = 8.0
 SHAPE_MAX_TRIS = 120000
-SHAPE_CACHE_VERSION = 4  # 4: real meshes ("m")
+SHAPE_CACHE_VERSION = 5  # Keep the material and UV set referenced by each shape.
 NIF_NODES = {"NiNode", "NiBillboardNode", "NiSwitchNode", "NiLODNode", "NiSortAdjustNode",
              "NiBSAnimationNode", "AvoidNode"}
 NIF_SHAPES = {"NiTriShape", "NiTriStrips"}
@@ -538,6 +543,7 @@ class _Nif:
     def __init__(self, data: bytes) -> None:
         self.d = data
         self.blocks: list[tuple[str, int, int]] = []
+        self._shape_textures: dict[int, int] = {}
         header_end = data.find(b"\n", 0, 128)
         if header_end < 0 or header_end + 9 > len(data):
             return
@@ -561,7 +567,7 @@ class _Nif:
             ends = [start for start, _, _ in starts[1:]] + [len(data)]
             self.blocks = [(name, body, end) for (_, body, name), end in zip(starts, ends)]
 
-    def _av(self, p: int, end: int) -> tuple[str, int, tuple[float, ...], int] | None:
+    def _av(self, p: int, end: int, properties: list[int]) -> tuple[str, int, tuple[float, ...], int] | None:
         size = U32.unpack_from(self.d, p)[0]
         q = p + 4 + size
         if q + 78 > end:
@@ -571,9 +577,11 @@ class _Nif:
         if not all(math.isfinite(n) for n in transform):
             return None
         nprops = U32.unpack_from(self.d, q + 74)[0]
+        props_start = q + 78
         q += 78 + 4 * nprops
         if q + 4 > end:
             return None
+        properties.extend(struct.unpack_from(f"<{nprops}i", self.d, props_start))
         has_bound = U32.unpack_from(self.d, q)[0]
         q += 4
         if has_bound:
@@ -588,12 +596,44 @@ class _Nif:
     def block_types(self) -> list[str]:
         return [b[0] for b in self.blocks]
 
+    def texture_block_of(self, i: int) -> int | None:
+        return self._shape_textures.get(i)
+
+    def _texture_property(self, i: int) -> tuple[int, int] | None:
+        if not 0 <= i < len(self.blocks):
+            return None
+        typ, p, end = self.blocks[i]
+        if typ != "NiTexturingProperty" or p + 4 > end:
+            return None
+        payload = p + 12 + U32.unpack_from(self.d, p)[0]  # Name, extra-data reference, controller.
+        q = payload + 10  # Flags, apply mode, texture count.
+        if q + 4 > end:
+            return None
+        if not U32.unpack_from(self.d, q)[0]:
+            return (-1, 0)
+        if q + 20 > end:
+            return None
+        source, clamp, filter_mode, uv_set = struct.unpack_from("<iIII", self.d, q + 4)
+        if source == -1:
+            return (-1, 0)
+        if (0 <= source < len(self.blocks) and self.blocks[source][0] == "NiSourceTexture"
+                and clamp <= 3 and filter_mode <= 7 and uv_set <= 63):
+            return (source, uv_set)
+        return None
+
     def texture_of(self, i: int):
         """The texture a block names (the map colours each part by it)."""
         typ, p, end = self.blocks[i]
+        if typ == "NiSourceTexture" and p + 4 <= end:
+            payload = p + 12 + U32.unpack_from(self.d, p)[0]
+            if payload + 5 <= end and self.d[payload] == 1:
+                length = U32.unpack_from(self.d, payload + 1)[0]
+                start = payload + 5
+                if 0 < length <= end - start:
+                    return _cstr(self.d[start:start + length])
         return nif_block_texture(self.d, typ, p, end, [])
 
-    def _geometry(self, i: int) -> tuple[tuple[float, ...], tuple[int, ...]] | None:
+    def _geometry(self, i: int, uv_set: int = 0) -> tuple[tuple[float, ...], tuple[int, ...], tuple[float, ...] | None] | None:
         if not 0 <= i < len(self.blocks):
             return None
         kind, start, end = self.blocks[i]
@@ -615,7 +655,11 @@ class _Nif:
         p += 4
         uv_sets, has_uv = struct.unpack_from("<HI", data, p)
         p += 6
+        uv = None
         if has_uv:
+            uv_start = p + 8 * nv * uv_set
+            if uv_set < (uv_sets & 63) and uv_start + 8 * nv <= len(data):
+                uv = struct.unpack_from(f"<{nv * 2}f", data, uv_start)
             p += 8 * nv * (uv_sets & 63)
         ntri = struct.unpack_from("<H", data, p)[0]
         p += 2
@@ -625,7 +669,7 @@ class _Nif:
             npts = U32.unpack_from(data, p)[0]
             if npts != ntri * 3:
                 return None
-            return vertices, struct.unpack_from(f"<{npts}H", data, p + 4)
+            return vertices, struct.unpack_from(f"<{npts}H", data, p + 4), uv
         strips = struct.unpack_from("<H", data, p)[0]
         lengths = struct.unpack_from(f"<{strips}H", data, p + 2)
         p += 2 + 2 * strips
@@ -636,30 +680,34 @@ class _Nif:
                 a, b, c = indices[k - 2:k + 1]
                 triangles.extend((a, b, c) if k % 2 == 0 else (b, a, c))
             p += 2 * length
-        return vertices, tuple(triangles)
+        return vertices, tuple(triangles), uv
 
     def triangles(self, spans=None) -> list[tuple[float, ...]]:
         """Every visible triangle as (x1, y1, z1, x2, y2, z2, x3, y3, z3) in model space."""
         out: list[tuple[float, ...]] = []
+        self._corner_uv = []
         if not self.blocks:
             return out
         ident = ((1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0), 1.0)
-        stack = [(0, ident, True)]
+        self._shape_textures.clear()
+        stack = [(0, ident, True, None)]
         seen: set[int] = set()
         while stack:
-            i, (R, T, S), root = stack.pop()
+            i, (R, T, S), root, inherited = stack.pop()
             if i in seen or not 0 <= i < len(self.blocks):
                 continue
             seen.add(i)
             typ, p, end = self.blocks[i]
             if typ not in NIF_NODES and typ not in NIF_SHAPES:
                 continue
-            av = self._av(p, end)
+            properties: list[int] = []
+            av = self._av(p, end, properties)
             if not av:
                 continue
             name, flags, t, q = av
             if flags & 1 or NIF_SKIP_NAME.search(name):   # hidden, or editor/collision helpers
                 continue
+            texture = next((ref for prop in properties if (ref := self._texture_property(prop)) is not None), inherited)
             if root:   # the root's own placement is replaced by the reference's
                 R2, T2, S2 = R, T, S
             else:
@@ -673,13 +721,17 @@ class _Nif:
                     continue
                 for c in struct.unpack_from("<%di" % nc, self.d, q + 4):
                     if c >= 0:
-                        stack.append((c, (R2, T2, S2), False))
+                        stack.append((c, (R2, T2, S2), False, texture))
                 continue
             (data_ref,) = struct.unpack_from("<i", self.d, q)
-            geo = self._geometry(data_ref)
+            source, uv_set = texture if texture is not None else (None, 0)
+            geo = self._geometry(data_ref, uv_set)
             if not geo:
                 continue
-            verts, tris = geo
+            if source is not None:
+                self._shape_textures[i] = source
+            verts, tris = geo[0], geo[1]
+            uv = geo[2] if len(geo) > 2 else None
             r = R2
             pts = []
             for k in range(0, len(verts), 3):
@@ -693,6 +745,10 @@ class _Nif:
                 a, b, c = tris[k], tris[k + 1], tris[k + 2]
                 if a < n and b < n and c < n and a != b and b != c and a != c:
                     out.append(pts[a] + pts[b] + pts[c])
+                    if uv and 2 * c + 1 < len(uv):
+                        self._corner_uv.append((uv[2 * a], uv[2 * a + 1], uv[2 * b], uv[2 * b + 1], uv[2 * c], uv[2 * c + 1]))
+                    else:
+                        self._corner_uv.append(None)
             if spans is not None and len(out) > first:
                 spans.append((i, first, len(out)))  # which shape block made these triangles
             if len(out) > SHAPE_MAX_TRIS:
@@ -928,6 +984,8 @@ class LiveMap:
         self.error = ""
         self.state = "idle"
         self._terrain_cache: bytes | None = None
+        self._ground_cache: dict[tuple[int, int], bytes] = {}
+        self._ground_lock = threading.Lock()
         self._local_cache: dict[tuple, dict[str, Any]] = {}
         self._last_exterior: dict[str, dict[str, Any]] = {}
         self._seen: dict[str, dict[str, list[str]]] = {}
@@ -1110,14 +1168,15 @@ class LiveMap:
         assert index is not None
         min_x, min_y, max_x, max_y = self._bounds()
         cols, rows = max_x - min_x + 1, max_y - min_y + 1
-        per_cell = 32
-        while per_cell > 1 and max(cols, rows) * per_cell > 2048:
+        per_cell = GRID - 1
+        while per_cell > 1 and max(cols, rows) * per_cell > 2200:
             per_cell //= 2
         width, height = cols * per_cell, rows * per_cell
         step = (GRID - 1) // per_cell
         grid = array("h", [-512]) * (width * height)  # absent LAND is below the sea
-        color_per = min(per_cell, 16)
-        color_step = (GRID - 1) // color_per
+        color_per = GRID - 1
+        while color_per > 4 and max(cols, rows) * color_per > 4200:
+            color_per //= 2
         color_w, color_h = cols * color_per, rows * color_per
         colors = bytearray(color_w * color_h * 3)
         palette = self._land_palette()
@@ -1133,17 +1192,20 @@ class LiveMap:
                                       for col in range(per_cell)))
                 offset = (y0 + row) * width + x0
                 grid[offset:offset + per_cell] = samples
-            shades = palette.cell(index, (gx, gy)) if palette is not None else None
-            if shades is None:
+            if palette is None:
                 continue
+            plugin, vtex = index.land_tex.get((gx, gy), ("", None))
+            shades = Tes3LandColors.from_land(vtex, index.land_color.get((gx, gy)),
+                                             lambda raw: palette.tile(plugin, raw))
+            detail = shades.paint(lambda raw: palette.textures.image(palette.tile_path(plugin, raw)),
+                                  color_per, gx, gy)
             cx0 = (gx - min_x) * color_per
             cy0 = (max_y - gy) * color_per
+            row_bytes = color_per * 3
             for row in range(color_per):
-                vrow = (color_per - 1 - row) * color_step
                 offset = ((cy0 + row) * color_w + cx0) * 3
-                for col in range(color_per):
-                    colors[offset:offset + 3] = bytes(shades.at(vrow, col * color_step))
-                    offset += 3
+                source = (color_per - 1 - row) * row_bytes
+                colors[offset:offset + row_bytes] = detail[source:source + row_bytes]
         if sys.byteorder != "little":
             grid.byteswap()
         header = _json({"world": WORLD_ID, "bounds": [min_x, min_y, max_x, max_y], "per_cell": per_cell,
@@ -1153,6 +1215,27 @@ class LiveMap:
         if len(header) % 2:
             header += b" "
         return U32.pack(len(header)) + header + grid.tobytes() + bytes(colors)
+
+    def ground(self, wid_hex: str, gx: int, gy: int) -> bytes | None:
+        index = self._index
+        grid = (gx, gy)
+        if index is None or wid_hex not in ("", WORLD_ID) or grid not in index.land:
+            return None
+        with self._ground_lock:
+            hit = self._ground_cache.get(grid)
+            if hit is not None:
+                return hit
+            palette = self._land_palette()
+            if palette is None:
+                return None
+            plugin, vtex = index.land_tex.get(grid, ("", None))
+            shades = Tes3LandColors.from_land(vtex, index.land_color.get(grid), lambda raw: palette.tile(plugin, raw))
+            hit = shades.paint(lambda raw: palette.textures.image(palette.tile_path(plugin, raw)),
+                               GROUND_DETAIL_SIZE, gx, gy)
+            if len(self._ground_cache) >= 64:
+                self._ground_cache.pop(next(iter(self._ground_cache)))
+            self._ground_cache[grid] = hit
+            return hit
 
     def local_view(self, pose: dict[str, Any]) -> dict[str, Any] | None:
         index = self._index
@@ -1212,7 +1295,8 @@ class LiveMap:
                    if (gx - margin) * CELL <= m["x"] < (gx + margin + 1) * CELL
                    and (gy - margin) * CELL <= m["y"] < (gy + margin + 1) * CELL]
         view.update(mode="exterior", known=True, no_bounds=True, world=WORLD_ID, cell=[gx, gy], radius=LOCAL_R,
-                    lands=lands, grid=LOCAL_GRID, cell_size=CELL, markers=markers)
+                    lands=lands, grid=LOCAL_GRID, cell_size=CELL, markers=markers,
+                    ground_detail_n=GROUND_DETAIL_SIZE)
         return view
 
     def _remember(self, key: tuple, value: dict[str, Any]) -> None:
