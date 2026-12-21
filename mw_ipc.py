@@ -116,6 +116,21 @@ def consume_canonical_context(request_id: str) -> dict | None:
         return _canonical_context.pop(key, None)
 
 
+def _correlate_player_speech(payload: str) -> str:
+    """Older game clients omit request IDs from player_speak; correlate before ingestion."""
+    if _request_id_from_payload(payload):
+        return payload
+    try:
+        message = json.loads(payload)
+    except (ValueError, TypeError):
+        return payload
+    if not isinstance(message, dict) or message.get("command") != "player_speak":
+        return payload
+    from uuid import uuid4
+    message["request_id"] = "speech-" + uuid4().hex
+    return json.dumps(message, ensure_ascii=False)
+
+
 def _record_canonical(payload: str | dict, engine: str) -> None:
     if _ingest_payload is None:
         return
@@ -180,6 +195,7 @@ def handle_socket_connection(conn: socket.socket, addr: tuple, api_key: str, mod
         conn.settimeout(5.0)
         payload = read_payload_from_socket(conn)
         if payload and _request_handler:
+            payload = _correlate_player_speech(payload)
             _record_canonical(payload, "mwse")
             is_fire_and_forget = False
             try:
@@ -292,6 +308,7 @@ def file_ipc_watcher_thread(api_key: str, model_name: str) -> None:
                 if not content.strip():
                     continue
                 debug(f"[MW IPC] OpenMW file request ({len(content)} bytes): {req_file}")
+                content = _correlate_player_speech(content)
                 _record_canonical(content, "openmw")
                 response_json = _request_handler(api_key, model_name, content) if _request_handler else "{}"
                 res_file = req_file.replace("ai_request.json", "ai_response.json")
@@ -441,9 +458,23 @@ def update_chat_layout(settings_path: str | None = None, out_path: str = CHAT_LA
     return rect
 
 
-def find_openmw_log() -> str:
+def openmw_runtime_path(filename: str, default: str) -> str:
+    response = os.environ.get("SENTIENT_OPENMW_RESPONSE", "").strip()
+    if response and os.path.isabs(response):
+        if os.path.basename(response).casefold() == "ai_response.json":
+            return os.path.join(os.path.dirname(response), filename)
+    return default
+
+
+def _openmw_log_candidates() -> list[str]:
+    explicit = os.environ.get("OPENMW_LOG", "").strip()
+    if explicit:
+        return [os.path.abspath(os.path.expanduser(explicit.strip('"')))]
     win_docs = get_windows_documents_folder()
     candidates = []
+    profile = os.environ.get("SENTIENT_OPENMW_PROFILE", "").strip()
+    if profile and os.path.isabs(profile):
+        candidates.append(os.path.join(profile, "openmw.log"))
     if win_docs:
         candidates.append(os.path.join(win_docs, "My Games", "OpenMW", "openmw.log"))
     candidates += [
@@ -455,15 +486,20 @@ def find_openmw_log() -> str:
         os.path.join(os.getcwd(), "OpenMW 0.52.0 RC1", "openmw.log"),
         os.path.join(os.getcwd(), "openmw.log"),
     ]
-    existing = list(dict.fromkeys(os.path.normpath(p) for p in candidates if os.path.exists(p)))
-    if existing:
-        existing.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-        active = existing[0]
-        print(f"[MW IPC] OpenMW log detected: {active} ({os.path.getsize(active)/1024:.1f} KB)")
-        return active
-    fallback = os.path.join(win_docs, "My Games", "OpenMW", "openmw.log") if win_docs else "openmw.log"
-    print("[MW IPC] No openmw.log found yet — will attach when OpenMW boots.")
-    return fallback
+    return list(dict.fromkeys(os.path.abspath(p) for p in candidates))
+
+
+def _log_snapshot(path: str) -> tuple[int, int, int]:
+    try:
+        info = os.stat(path)
+        return info.st_ino, info.st_size, info.st_mtime_ns
+    except OSError:
+        return 0, 0, 0
+
+
+def find_openmw_log() -> str:
+    candidates = _openmw_log_candidates()
+    return max(candidates, key=lambda path: _log_snapshot(path)[2])
 
 
 _openmw_async_executor = ThreadPoolExecutor(max_workers=6)
@@ -537,8 +573,10 @@ def _run_openmw_payload_sync(
 ) -> None:
 
     log_dir = os.path.dirname(log_path) if log_path else None
+    default_response = os.path.join("Data Files", "scripts", "sentient_morrowind", "ai_response.json")
+    visible_response = openmw_runtime_path("ai_response.json", default_response)
     targets = [
-        os.path.join("Data Files", "scripts", "sentient_morrowind", "ai_response.json"),
+        visible_response,
         os.path.join("Data Files", "MWSE", "config", "ai_response.json"),
         "ai_response.json",
     ]
@@ -546,6 +584,8 @@ def _run_openmw_payload_sync(
         t = os.path.join(log_dir, "ai_response.json")
         if t not in targets:
             targets.insert(0, t)
+    if visible_response != default_response:
+        targets = [visible_response]  # Write the winning virtual file, not a lower-priority copy.
 
     streamed_sentences: list[dict] = []
 
@@ -590,6 +630,7 @@ def _run_openmw_payload_sync(
         set_stream_sink(_openmw_sink)
         set_status_sink(_openmw_status)
     try:
+        raw_payload = _correlate_player_speech(raw_payload)
         _record_canonical(raw_payload, "openmw")
         resp = _request_handler(api_key, model_name, raw_payload) if _request_handler else "{}"
     except Exception as exc:
@@ -625,18 +666,30 @@ def _run_openmw_payload_sync(
 def openmw_log_watcher_thread(api_key: str, model_name: str) -> None:
     log_path = find_openmw_log()
     print(f"[MW IPC] OpenMW log watcher active: {log_path}")
-    last_size = os.path.getsize(log_path) if os.path.exists(log_path) else 0
+    # Track offsets per path. An idle old log must not prevent attaching to the
+    # profile log that starts growing, and switching must not replay old requests.
+    offsets = {p: _log_snapshot(p)[:2] for p in _openmw_log_candidates()}
+    last_inode, last_size = offsets.get(log_path, (0, 0))
+    check_at = 0.0
     chunk_buffers: dict = {}
 
     while not _should_shutdown[0]:
         try:
-            if not os.path.exists(log_path):
-                log_path = find_openmw_log()
-                last_size = os.path.getsize(log_path) if os.path.exists(log_path) else 0
+            now = time.monotonic()
+            if now >= check_at:
+                check_at = now + 1
+                chosen = find_openmw_log()
+                if chosen != log_path:
+                    offsets[log_path] = last_inode, last_size
+                    log_path = chosen
+                    last_inode, last_size = offsets.get(log_path, (0, 0))
+                    chunk_buffers.clear()
+                    print(f"[MW IPC] OpenMW log watcher switched to: {log_path}")
             if os.path.exists(log_path):
-                curr = os.path.getsize(log_path)
-                if curr < last_size:
+                inode, curr, _mtime = _log_snapshot(log_path)
+                if curr < last_size or inode != last_inode:
                     last_size = 0
+                last_inode = inode
                 if curr > last_size:
                     with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
                         f.seek(last_size)

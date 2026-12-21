@@ -571,7 +571,9 @@ _ACTOR_NAMES_EXPORT_LOCK = threading.Lock()
 
 
 def get_actor_names_export_path() -> str:
-    return os.path.join("Data Files", "scripts", "sentient_morrowind", "actor_names.json")
+    from mw_ipc import openmw_runtime_path
+    default = os.path.join("Data Files", "scripts", "sentient_morrowind", "actor_names.json")
+    return openmw_runtime_path("actor_names.json", default)
 
 
 def export_active_actor_names(world_id: str) -> dict[str, str]:

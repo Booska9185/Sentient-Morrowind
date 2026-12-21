@@ -422,6 +422,20 @@ def install_mo2_startup(game_root: Path, package_root: Path, log: Log) -> bool:
     if not target.parent.is_dir():
         raise RuntimeError(f"MO2's plugins folder was not found at {target.parent}.")
     content = source.read_bytes()
+    config = game_root / ".sentient_mo2.json"
+    try:
+        settings = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        settings = {}
+    if not isinstance(settings, dict):
+        settings = {}
+    interpreter, _flags = resolve_python()
+    if not interpreter.is_file():
+        raise RuntimeError("The Python used by Sentient Setup was not found.")
+    settings["python"] = str(interpreter.resolve())
+    config_stage = config.with_suffix(".stage")
+    config_stage.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    config_stage.replace(config)
     if not target.is_file() or target.read_bytes() != content:
         staged = target.with_suffix(".stage")
         staged.write_bytes(content)

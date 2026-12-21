@@ -1,4 +1,4 @@
-# Sentient Morrowind 5.2
+# Sentient Morrowind 5.3
 
 **Dual-Engine Living World AI & Live 3D Map for OpenMW (0.51 / 0.52+) and Original Morrowind + MGE XE + MWSE 2.1**
 
@@ -6,6 +6,13 @@ One unified AI overhaul across both engines featuring cloned Morrowind voices, `
 
 - **Community & Support Discord:** https://discord.gg/ahYdDkcdZ5
 - **Downloads & Releases:** https://github.com/Booska9185/Sentient-Morrowind/releases
+
+### What's New in 5.3
+- Pure-source Setup records the Python executable used by MO2. OpenMW replies use the active profile's Sentient response file, and the daemon can follow the profile's OpenMW log.
+- The Control Panel provides 16 presets for NPC replies, microphone language and optional XTTS voice language. These are not game-menu translations. OpenMW fonts determine non-Western glyph coverage; MWSE remains limited to its configured code page.
+- Nearby props no longer enter NPC dialogue targeting. Player speech keeps its scene context, and the lore database can open from paths containing characters such as \`#\`.
+
+For [Nerevar Moon-and-Star](https://github.com/Sting-DR/Nerevar-Moon-and-Star), run Setup against the MO2-managed Morrowind game folder, restart MO2, enable Sentient in the active OpenMW Player profile, and use the NEMAS \`OpenMW.exe\` game entry, not the standalone shortcut. Portable-profile startup and response routing were tested; a full NEMAS playthrough was not.
 
 ### What's New in 5.2
 - **Construction Set-style live 3D map:** sharper terrain color detail and land height samples, plus Morrowind’s placed tree NIFs with their native bark and leaf textures.
@@ -73,3 +80,8 @@ Live controls, hotkeys, language (`AI_REPLY_LANGUAGE`), creature rules, saves, l
 - **Open source only:** Ships Python/Lua scripts, HTML/JSON configs, TGA HUD icons, pre-indexed canon metadata, `Sentient_Morrowind_Chat.esp`, and automated tests.
 - **Zero game assets or secrets:** Never ships Bethesda `.esm`/`.bsa` files, third-party mods, compiled binaries, `.env` keys, logs, saves, or local databases.
 - **Safety:** Zero `loadstring` / dynamic evaluation of LLM text on OpenMW or MWSE; quest items remain protected across both engines.
+
+
+## Credits for native text chat
+
+[BooskTheBold — Sentient Morrowind](https://www.nexusmods.com/morrowind/mods/60221) and [MVXK21 — Living Morrowind](https://www.nexusmods.com/morrowind/mods/61045). Reuse of the Living Morrowind contribution follows the author's attribution and no-monetization terms.

@@ -436,7 +436,7 @@ class Mind:
                     con.close()
             except Exception:
                 pass
-            con = sqlite3.connect(f"file:{self.lore_path}?mode=ro", uri=True, check_same_thread=False)
+            con = sqlite3.connect(self.lore_path.resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
             self._local.lore, self._local.lore_stamp = con, stamp
             with self._lock:
                 self._names, self._runtime = None, None

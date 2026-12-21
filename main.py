@@ -1711,6 +1711,19 @@ def _resolve_actor_identity(
     return effective_id, str(display_name or raw_disp).strip()
 
 
+def _nearby_actor_type(entity):
+    """Distinguish reference kinds from actors before doing naming or dialogue work."""
+    stats = entity.get("stats") if isinstance(entity.get("stats"), dict) else {}
+    value = str(entity.get("type") or entity.get("entity_type") or stats.get("entity_type") or "").strip()
+    kind = re.sub(r"[^a-z0-9]", "", value.casefold())
+    if kind in {"npc", "creature"}:
+        return value
+    if not kind and (entity.get("npc_id") or entity.get("race") or stats.get("race")
+                     or entity.get("creature_type") or stats.get("creature_type")):
+        return "Creature" if entity.get("creature_type") or stats.get("creature_type") else "NPC"
+    return ""
+
+
 def _resolve_actor_dict(world_id, actor_obj):
     """Return a shallow copy of an actor dict with persistent custom name & per-instance key."""
     if not isinstance(actor_obj, dict):
@@ -1979,10 +1992,9 @@ def discover_and_queue_nearby_entities(world_id, nearby_entities, active_cell):
             if not raw_ent_id or raw_ent_id.lower() == "player":
                 continue
 
-            ent_type = str(ent.get("type") or ent.get("entity_type") or "").strip()
-            stats = ent.get("stats") or {}
-            is_actor = "npc" in ent_type.lower() or "creature" in ent_type.lower() or bool(stats)
-            if not is_actor:
+            ent_type = _nearby_actor_type(ent)
+            stats = ent.get("stats") if isinstance(ent.get("stats"), dict) else {}
+            if not ent_type:
                 continue
 
             raw_actor_name = str(ent.get("raw_name") or ent.get("name") or raw_ent_id).strip()
@@ -2959,7 +2971,7 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
             ]
         raw_nearby = request_data.get("nearby_entities") or []
         nearby_entities = [
-            _resolve_actor_dict(world_id, ent) if isinstance(ent, dict) else ent
+            _resolve_actor_dict(world_id, ent) if isinstance(ent, dict) and _nearby_actor_type(ent) else ent
             for ent in raw_nearby
         ]
         resolved_request_data = dict(request_data)
@@ -3959,14 +3971,14 @@ def _player_speak_listeners(nearby_entities, request_data):
         for ent in nearby_entities:
             if not isinstance(ent, dict):
                 continue
-            ent_type = str(ent.get("type") or ent.get("entity_type") or "").strip()
+            ent_type = _nearby_actor_type(ent)
             ent_id = str(ent.get("id") or ent.get("record_id") or "").strip()
             if not ent_id or ent_id.lower() == "player":
                 continue
             # Must be an NPC or creature that can actually hear the player: within 1000 units
             # and in line of sight (or close enough to hear around a corner). 1500 units with
             # no sight check let people across the room "answer" (2026-11-30).
-            if "npc" in ent_type.lower() or "creature" in ent_type.lower() or ent.get("stats"):
+            if ent_type:
                 dist = ent.get("distance", 9999)
                 try:
                     dist = float(dist)
@@ -3976,7 +3988,7 @@ def _player_speak_listeners(nearby_entities, request_data):
                 in_sight = los.get("visible") is not False
                 if dist <= 1000 and (in_sight or dist <= 350):
                     c_name = ent.get("name") or ent_id
-                    c_stats = ent.get("stats") or {}
+                    c_stats = ent.get("stats") if isinstance(ent.get("stats"), dict) else {}
                     c_race = ent.get("race") or c_stats.get("race") or ""
                     c_gender = ent.get("gender") or c_stats.get("gender") or "male"
                     c_class = ent.get("class") or c_stats.get("class") or ""
@@ -4015,8 +4027,9 @@ _voice_status_lock = threading.Lock()
 
 
 def _voice_status_path():
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "Data Files", "scripts", "sentient_morrowind",
-                        "voice_status.json")
+    default = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Data Files", "scripts", "sentient_morrowind",
+                           "voice_status.json")
+    return mw_ipc.openmw_runtime_path("voice_status.json", default)
 
 
 def _publish_voice_status(state, message=""):

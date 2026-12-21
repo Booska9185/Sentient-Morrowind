@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import uuid
 
 import mobase
@@ -22,6 +23,45 @@ GAMES = {
 }
 GAME_BY_BINARY = dict(zip(("morrowind.exe", "oblivion.exe", "fallout3.exe", "falloutnv.exe", "tesv.exe",
                             "skyrimse.exe", "fallout4.exe"), GAMES))
+
+def _is_openmw(application):
+    return Path(application).name.casefold() == "openmw.exe"
+
+
+def _openmw_launch_env(organizer):
+    """MO2 owns VFS priority; write to the exact file OpenMW Player exports."""
+    env = dict(os.environ)
+    for key in ("SENTIENT_OPENMW_PROFILE", "SENTIENT_OPENMW_RESPONSE"):
+        env.pop(key, None)
+    try:
+        profile = organizer.profile()
+        path = Path(profile.absolutePath()) if profile is not None else None
+        if path is not None and path.is_absolute() and path.is_dir():
+            env["SENTIENT_OPENMW_PROFILE"] = str(path)
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass
+    try:
+        resolved = organizer.resolvePath("scripts/sentient_morrowind/ai_response.json")
+        if resolved:
+            visible = Path(resolved)
+            if (visible.is_absolute() and visible.is_file()
+                    and tuple(p.casefold() for p in visible.parts[-3:]) ==
+                        ("scripts","sentient_morrowind","ai_response.json")):
+                env["SENTIENT_OPENMW_RESPONSE"] = str(visible)
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass
+    return env
+
+
+def _pick_python(private, configured):
+    values = (configured, private, shutil.which("python.exe"))
+    for value in values:
+        if value:
+            candidate = Path(value)
+            if ("windowsapps" not in {part.casefold() for part in candidate.parts}
+                    and candidate.is_absolute() and candidate.is_file()):
+                return str(candidate)
+    return ""
 
 
 class SentientStartup(mobase.IPluginTool):
@@ -76,12 +116,18 @@ class SentientStartup(mobase.IPluginTool):
         game = self.organizer.managedGame()
         if game is None:
             return True
-        key = GAME_BY_BINARY.get(Path(game.binaryName()).name.casefold())
-        if not key or Path(application).name.casefold() not in GAMES[key]:
+        binary = Path(application).name.casefold()
+        managed = Path(game.binaryName()).name.casefold()
+        if binary == "openmw-launcher.exe":
+            return True  # The launcher can exit while the actual game is starting.
+        key = "morrowind" if _is_openmw(application) else GAME_BY_BINARY.get(managed)
+        if not key or binary not in GAMES[key]:
             return True
         root = Path(game.gameDirectory().absolutePath())
         bootstrap = root / "sentient_mo2_start.py"
         if not bootstrap.is_file():
+            if _is_openmw(application):
+                print(f"Sentient: no daemon installed in {root}. Run Sentient Setup and select this MO2 instance's managed game folder.")
             return True
 
         previous = self.sessions.get(key)
@@ -97,9 +143,9 @@ class SentientStartup(mobase.IPluginTool):
             settings = {}
         local_app_data = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
         private = local_app_data / "Sentient/python-3.12.10/python.exe"
-        interpreter = str(private) if private.is_file() else str(settings.get("python") or "")
-        if not interpreter or not Path(interpreter).is_file():
-            print(f"Sentient: run Install Sentient.cmd to prepare Python for {root}.")
+        interpreter = _pick_python(private, settings.get("python"))
+        if not interpreter:
+            print(f"Sentient: Python was not found for {root}. Run Sentient Setup with your installed Python.")
             return True
         argv = [interpreter, "-E", "-s", "-B", str(bootstrap), key, str(stop), str(os.getpid())]
         if key == "oblivion":
@@ -107,9 +153,12 @@ class SentientStartup(mobase.IPluginTool):
             if ini and Path(ini).is_file():
                 argv.extend(("--oblivion-ini", ini))
         try:
+            launch_options = {"env": _openmw_launch_env(self.organizer)} if _is_openmw(application) else {}
             with log_path.open("a", encoding="utf-8") as log:
+                if launch_options and not launch_options["env"].get("SENTIENT_OPENMW_RESPONSE"):
+                    print("OpenMW: no Sentient response file resolved through MO2; check the enabled Sentient mod and OpenMW Player profile.", file=log, flush=True)
                 proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=log,
-                                        stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+                                        stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW, **launch_options)
         except OSError as exc:
             print(f"Sentient startup failed for {root}: {exc}")
         else:

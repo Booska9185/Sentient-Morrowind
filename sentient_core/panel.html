@@ -502,7 +502,9 @@
         <div class="hero-text"><div class="kicker">Settings</div><h2>The Mechanism</h2><p>Gameplay switches apply in game within a few seconds. Voice, microphone and model addresses apply on the next line spoken.</p></div>
         <figure class="feature"><div class="plate"><img src="/asset/ink/dwemer_2" alt="Dwemer sketch" loading="lazy" decoding="async"></div><figcaption class="caption">Secrets of the Dwemer</figcaption></figure>
       </div>
-      <form id="settings-form"><div class="card"><div class="settings-grid" id="settings-fields"><div class="empty">Loading settings…</div></div></div>
+      <form id="settings-form"><div class="card"><label class="f" for="language-preset">Dialogue language preset</label>
+        <select id="language-preset"><option value="">Choose a language</option></select>
+        <div class="dim small">Sets dialogue, microphone and voice language together. You can edit them separately below. Click Save to apply. For non-Western scripts, use OpenMW with fonts that cover the language.</div></div><div class="card"><div class="settings-grid" id="settings-fields"><div class="empty">Loading settings…</div></div></div>
         <div class="card"><div class="row"><button class="btn" type="submit">Save settings</button><span id="settings-msg" class="muted" role="status"></span></div></div></form>
     </section>
 
@@ -1091,6 +1093,21 @@ $('tl-empty').addEventListener('change', renderTimelines);
 
 /* ---------- 10 Settings ---------- */
 let settingsMeta = {};
+const dialogueLanguagePresets = [["English", "en", "en"], ["Spanish", "es", "es"], ["French", "fr", "fr"], ["German", "de", "de"], ["Italian", "it", "it"], ["Portuguese", "pt", "pt"], ["Polish", "pl", "pl"], ["Russian", "ru", "ru"], ["Dutch", "nl", "nl"], ["Turkish", "tr", "tr"], ["Czech", "cs", "cs"], ["Arabic", "ar", "ar"], ["Chinese (Mandarin)", "zh", "zh-cn"], ["Japanese", "ja", "ja"], ["Korean", "ko", "ko"], ["Hungarian", "hu", "hu"]];
+const languagePreset = $('language-preset');
+dialogueLanguagePresets.forEach(([label], i) => languagePreset.add(new Option(label, String(i))));
+languagePreset.addEventListener('change', () => {
+  if (languagePreset.value === '') return;
+  const [reply, mic, voice] = dialogueLanguagePresets[Number(languagePreset.value)] || [];
+  if (!reply) return;
+  const values = {AI_REPLY_LANGUAGE: reply, WHISPER_LANGUAGE: mic, XTTS_LANGUAGE: voice};
+  for (const [key, value] of Object.entries(values)) {
+    const field = document.querySelector('#settings-fields [data-key="' + key + '"]');
+    if (field) field.value = value;
+  }
+  $('settings-form').dataset.dirty = '1';
+});
+
 function renderSettingField(k, value) {
   const m = settingsMeta[k] || {};
   const label = m.label ? `${esc(m.label)} <span class="dim small" style="text-transform:none;letter-spacing:0">${esc(k)}</span>` : esc(k);
