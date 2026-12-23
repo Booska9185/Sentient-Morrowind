@@ -26,7 +26,7 @@ For [Nerevar Moon-and-Star](https://github.com/Sting-DR/Nerevar-Moon-and-Star), 
 ## Downloads & Installation
 
 ### Option 1: Standalone Windows One-Click Bundle (Easiest — Python Included)
-1. Download **`Sentient Morrowind-5.2-One-Click.zip`** from [**GitHub Releases**](../../releases).
+1. Download [**`Sentient-Morrowind-5.3-One-Click.zip`**](https://github.com/Booska9185/Sentient-Morrowind/releases/download/v5.3/Sentient-Morrowind-5.3-One-Click.zip) from GitHub Releases.
 2. Extract the **entire** archive to any folder and double-click **`Install Sentient.cmd`**.
    - Unpacks an unmodified official Python Software Foundation `3.12.10` runtime once into `%LOCALAPPDATA%\Sentient\python-3.12.10` (never alters Windows `PATH` or any existing Python installation).
    - Auto-detects Steam, GOG, Epic, or custom Morrowind folders.
@@ -37,7 +37,7 @@ For [Nerevar Moon-and-Star](https://github.com/Sting-DR/Nerevar-Moon-and-Star), 
 4. Click **Play Sentient Morrowind** on your desktop (or launch through MO2 after restarting MO2 once).
 
 ### Option 2: Nexus Mods Pure-Source Edition (Zero `.cmd` / `.exe` / `.dll` / Nested `.zip`)
-1. Download **`Sentient_Morrowind_Public_Release 5.2.zip`** from Nexus Mods (or GitHub Releases), or clone this repository.
+1. Download the **5.3 pure-source release** from Nexus Mods or [**`Sentient-Morrowind-5.3-Nexus.zip`**](https://github.com/Booska9185/Sentient-Morrowind/releases/download/v5.3/Sentient-Morrowind-5.3-Nexus.zip) from GitHub Releases, or clone this repository.
 2. Install standard **Python 3.10+** from [python.org](https://www.python.org/downloads/) (tick **"Add python.exe to PATH"** on Windows).
    - All Sentient Morrowind code uses Python's **standard library only** — zero `pip install` commands required for the core daemon, Control Panel, or Live 3D Map.
 3. Double-click **`sentient_morrowind_setup.pyw`** and follow the same guided installer.
