@@ -57,6 +57,10 @@ def release_files() -> list[Path]:
                 continue
             result.append(relative)
         if result:
+            # Preserve the allowlist for a subsequent relocated installer run or upgrade.
+            relative_manifest = Path("release_manifest.json")
+            if relative_manifest not in result:
+                result.append(relative_manifest)
             return result
     except (OSError, ValueError, AttributeError):
         pass

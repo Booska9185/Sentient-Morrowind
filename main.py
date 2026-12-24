@@ -1,5 +1,11 @@
 import os
 import sys
+_home = os.path.dirname(os.path.abspath(__file__))
+os.environ["SENTIENT_HOME"] = _home
+os.environ["SENTIENT_GAME"] = "morrowind"
+os.environ["SENTIENT_GAME_ROOT"] = _home
+if _home not in sys.path:
+    sys.path.insert(0, _home)
 import json
 import sqlite3
 import shutil
@@ -13,20 +19,379 @@ import urllib.error
 import threading
 import time
 from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 
 # ── Modular sub-systems ───────────────────────────────────────────────────────
 import mw_memory
 import mw_ipc
 from morrowind_adapters.normalization import normalize_observation
+from sentient_core import lore_check
 from sentient_core import actions, console, dialogue_context, dm_director, gameplay, llm_client
+from sentient_core import heard_memory, inline_director
 
 # --- npc-engine: Sentient NPC Engine hooks (stamped by "Sentient NPC Engine/stamp.py"; see sentient_core/npc_mind.py) ---
 from sentient_core import npc_mind as _npc_mind
-_npc_mind.configure("morrowind", os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.abspath(__file__)), "sentient_core")
+# Use the actual launcher runtime and verified configuration, never a guessed engine.
+from sentient_core.live_map import select_launched_grounding
+_launch_env = dict(os.environ)
+if _launch_env.get("SENTIENT_MORROWIND_RUNTIME","").casefold()=="openmw" and not _launch_env.get("SENTIENT_MORROWIND_OPENMW_USER_CONFIG"):
+    _documents = mw_ipc.get_windows_documents_folder()
+    if _documents:
+        _launch_env["SENTIENT_MORROWIND_OPENMW_USER_CONFIG"] = str(Path(_documents) / "My Games" / "OpenMW" / "openmw.cfg")
+_GROUNDING_SELECTION = select_launched_grounding(Path(os.environ["SENTIENT_GAME_ROOT"]),
+    Path(os.environ["SENTIENT_HOME"])/"npc_mind_data", _launch_env)
+mw_ipc.bind_runtime_grounding(_GROUNDING_SELECTION)
+_morrowind_mind = _npc_mind.configure("morrowind", os.environ["SENTIENT_HOME"], os.environ["SENTIENT_GAME_ROOT"], "sentient_core", start_background_library=False, grounding=_GROUNDING_SELECTION)
 from sentient_core import presence as _presence
 
+# --- world-engine: Sentient World Engine hooks (stamped by "Sentient World Engine/stamp_world.py") ---
+from sentient_core import world_adapter as _world
+
+
+def _field_or_missing(value, field, where):
+    """A player/actor field as the game sent it. A missing one is logged and left empty, never invented."""
+    out = str(value or "").strip()
+    if not out:
+        print(f"[{field.upper()} MISSING] {where}: the game sent no {field}; none was invented")
+    return out
+
+
+def _race_or_missing(value, where):
+    """The race the game sent. A missing race is logged and left empty, never replaced with a default."""
+    race = str(value or "").strip()
+    if not race:
+        print(f"[RACE MISSING] {where}: the game sent no race; none was invented")
+    return race
+
+
+def _world_call(where, fn, *args, **kwargs):
+    """A hook that only feeds the world: a failure is logged with its traceback and the request goes on."""
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:
+        _world.we.log_error(where, exc)
+        return None
+
+
+def _canonical_from_game_data(npc_id, npc_name=""):
+    """Authoritative active-record lookup: no guessed display-name identity or hand-written biography."""
+    try:
+        adapter=_world.engine().adapter
+        dossier=adapter.npc_dossier(npc_id,include_dialogue=False,include_placements=False)
+        profile=adapter.record_profile(npc_id)
+        if not dossier or not profile:
+            return None
+        base=dossier["base_record"]
+        home,role,factions=profile
+        try:names=json.loads(factions) if isinstance(factions,str) else list(factions or ())
+        except (TypeError,ValueError):names=[]
+        services=(base.get("ai_base") or {}).get("recorded_services",[])
+        public=adapter.public_actor_speech(npc_id,limit=2)
+        return {"source_kind":"tes3_dossier","name":base.get("name"),"race":base.get("race"),
+                "class":role,"cell":home,"recorded_place":home,"faction":", ".join(str(x) for x in names if x),
+                "gender":"female" if base.get("female") is True else "male" if base.get("female") is False else "",
+                "services":", ".join(services),
+                "home_details":f"Exact base actor {dossier['record_id']} from winning {dossier['winning_plugin']}; class {role or 'unknown'}.",
+                "canon_facts":" | ".join(f"({x['plugin']}, INFO {x['info_id']}, topic {x['topic']}) {x['text'][:200]}" for x in public)}
+    except (OSError,sqlite3.Error,_world.we.WorldEngineError,AttributeError) as exc:
+        print(f"[NPC LORE] Active record lookup unavailable for {npc_id}: {type(exc).__name__}")
+        return None
+
+
+prompt_generator.bind_game_data_lore_resolver(_canonical_from_game_data)
+
+
+def _world_start():
+    _world.start("morrowind", os.environ["SENTIENT_GAME_ROOT"], world_dir=get_world_dir, log=print, data_dir=os.path.join(os.environ["SENTIENT_HOME"], "npc_mind_data"), lore_path=_GROUNDING_SELECTION.lore_path if _GROUNDING_SELECTION else None, grounding=_GROUNDING_SELECTION)
+
+
+def _resolve_cloud_scene_label(label, cast, expected=None):
+    """Exact labels and unique title-stripped aliases only, with planned-turn order."""
+    key = str(label or "").strip().strip("[]").casefold()
+    if not key:
+        return None
+    exact = [n for n in cast if n.casefold() == key]
+    short = [n for n in cast if re.sub(r"\s*\([^)]*\)\s*", " ", n).strip().casefold() == key]
+    matches = exact or short
+    if len(matches) != 1:
+        return None
+    canonical = matches[0]
+    if expected is not None and canonical.casefold() != expected.casefold():
+        return None
+    return canonical
+
+
+def _static_scene_addressee_prompt(plan):
+    """Give the cloud writer exact per-turn recipients; roles describe people, not targets."""
+    rows = ["## Address contract for this scene",
+            "Every turn addresses ONLY its named recipient. Prefer natural speech without a title or name. "
+            "If directly naming someone, use that turn's recipient name, not a class label or another actor. "
+            "The role of the speaker is not the role of the recipient. Do not reverse the two."]
+    for index, move in enumerate(plan.moves, 1):
+        speaker = plan.label(move.speaker)
+        listener = "the player" if move.listener == "player" else (plan.label(move.listener) if move.listener else "the group")
+        role = (plan.roles or {}).get(move.listener)
+        rows.append(f"Turn {index}: {speaker} speaks TO {listener}" + (f" (recipient class: {role})" if role else "") + ".")
+    return "\n".join(rows)
+
+
+def _static_scene_addressee_rejection(lines, plan):
+    """Reject an explicit, uniquely identifying class vocative to the wrong planned listener."""
+    roles = {actor: str(role).strip().casefold() for actor, role in (plan.roles or {}).items() if role}
+    for line, move in zip(lines, plan.moves):
+        # Do not infer an addressee from ordinary role mentions or ambiguous titles.
+        # Only an opening exact class vocative with a comma, e.g. "Scout, ...", is evidence.
+        text = str(line.get("text") or "").lstrip()
+        match = re.match(r'^([A-Za-z][A-Za-z -]{1,39}),\s+', text)
+        if not match or move.listener not in roles or move.listener == move.speaker:
+            continue
+        title = match.group(1).strip().casefold()
+        addressed = [actor for actor, role in roles.items() if actor != move.speaker and role == title]
+        if len(addressed) == 1 and addressed[0] != move.listener:
+            return ("explicit class vocative contradicts the grounded planned addressee"
+                    f" (class {title!r}, actual target {addressed[0]!r}, planned {move.listener!r})")
+    return ""
+
+
+def _static_scene_rejection(lines, previous, planned_count):
+    if len(lines) != planned_count:
+        return f"record-only scene expected {planned_count} turns, got {len(lines)}"
+    def tokens(value):
+        return tuple(re.findall(r"[a-z0-9]+", str(value).lower()))
+    from difflib import SequenceMatcher
+    earlier = [tokens(value) for value in previous or ()]
+    for line in lines:
+        text = str(line["text"])
+        for phrase in re.split(r"(?<=[.!?])\s+", text):
+            if re.search(
+                r"\b(?:stolen|went missing|disappeared|burned down|last (?:night|moon|winter|spring|week|year)"
+                r"|years? ago|needs? repair|keeps? (?:the|a) key|you (?:must|should) (?:take|retrieve|recover)"
+                r"|belongs to|(?:has|have) not left|left (?:the|with)|not here tonight"
+                r"|i (?:once|heard|saw|found|carried|stood guard|moved|sent)|we (?:found|lost|sent))\b",
+                phrase, re.I,
+            ):
+                return "asserted an incident, private location or assignment from static records"
+        current = tokens(text)
+        if len(current) >= 7 and any(
+            len(old) >= 7 and SequenceMatcher(None, current, old, autojunk=False).ratio() >= .76
+            for old in earlier
+        ):
+            return "repeated dialogue from the previous scene"
+    return ""
+
+
+def _optional_roleplay_cue(player_name, name, actor, canon, text):
+    return ""
+
+
+def _optional_auto_talk_style(player_name, mode, prompt, listener, canon, in_combat):
+    return ""
+
+
+def _gold_intents(player_line, npc_line):
+    money = r"\b(?:gold|drakes?|septims?|coins?|money|cash)\b"
+    def line(text): return str(text or "").casefold().replace("\u2019", "'")
+    player = line(player_line)
+    npc = line(npc_line)
+    offers = bool(re.search(money, player)
+                  and re.search(r"\b(?:take|give|pay|offer|hand|for you|here is|here's)\b", player)
+                  and not re.search(r"\b(?:if|when|later|would|will|show|look)\b|\bi'll\b", player))
+    asks = bool(re.search(money, npc) and
+                re.search(r"\b(?:give me|hand (?:me|over)|bring me|pay (?:me|up)|costs?|price is|fee is)\b", npc))
+    gives = bool(re.search(money, npc) and
+                 re.search(r"\b(?:take|accept|here (?:is|are)|as your reward)\b", npc)
+                 and not re.search(r"\b(?:do not|don't|would|could|if|when)\b", npc))
+    return offers, asks, gives
+
+
+def _trade_proposal(requested, offered, prompt, reply, request):
+    """Validate a proposal only. The game owns actual inventory effects and receipts."""
+    if len(requested) + len(offered) != 1:
+        return None
+    direction, item = ("player_to_npc", requested[0]) if requested else ("npc_to_player", offered[0])
+    if not isinstance(item, dict):
+        return None
+    item_id = str(item.get("id") or "").strip().casefold()
+    count = item.get("count")
+    if not item_id or type(count) is not int or not 1 <= count <= 100000 or is_protected_quest_item(item_id):
+        return None
+    source = request.get("player_data" if requested else "target_data")
+    if not isinstance(source, dict):
+        return None
+    match = next((x for x in source.get("inventory") or [] if isinstance(x, dict)
+                  and str(x.get("id") or "").casefold() == item_id), None)
+    if match is None:
+        return None
+    try:
+        if int(match.get("count") or 0) < count:
+            return None
+    except (ValueError, TypeError):
+        return None
+    if item_id == "gold_001":
+        player_gives, npc_asks, npc_gives = _gold_intents(prompt, reply)
+        if (requested and not (player_gives or npc_asks)) or (offered and not npc_gives):
+            return None
+    else:
+        name = str(match.get("name") or item_id).casefold()
+        words = str(reply or "").casefold()
+        said_item = re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", words)
+        transfer_words = (r"\b(?:give me|hand me|bring me|i accept|i'll take)\b" if requested
+                          else r"\b(?:take|accept|here is|here are|i give you)\b")
+        if not said_item or not re.search(transfer_words, words):
+            return None
+    return {"direction": direction, "item": {"id": item_id, "count": count,
+            "name": str(match.get("name") or item_id)}}
+
+
+def _trade_receipt(data, npc_id):
+    if not isinstance(data, dict) or str(data.get("npc") or "").casefold() != str(npc_id).casefold():
+        return None
+    direction = data.get("direction")
+    status = data.get("status")
+    count = data.get("count")
+    item_id = str(data.get("id") or "").strip().casefold()
+    if (direction not in ("player_to_npc", "npc_to_player") or status not in ("moved", "declined")
+            or type(count) is not int or not 1 <= count <= 100000 or not item_id or is_protected_quest_item(item_id)):
+        return None
+    name = str(data.get("name") or item_id).strip()[:100]
+    name = re.sub(r"[^\w .,'()-]", "", name) or item_id
+    what = f"{count} drakes" if item_id == "gold_001" else (name if count == 1 else f"{name}, {count} of them")
+    if status == "declined":
+        return ("The player declined to give " + what, "Very well. Keep it, then.") if direction == "player_to_npc" else (
+                "The player declined the NPC's offer of " + what, "Very well. I'll keep it.")
+    if direction == "player_to_npc":
+        return "The player gave this NPC " + what, "I've received " + what + " from you."
+    return "This NPC gave the player " + what, "I gave you " + what + ". It's yours now."
+
+
+def _actor_public_evidence(adapter, record_id, name, utterance="", limit=2):
+    """Exact actor-linked public sources and winning class metadata; no current inventory/quest claims."""
+    dossier = adapter.npc_dossier(record_id, include_dialogue=False, include_placements=False)
+    description = dossier.get("class_description") or {}
+    cards = []
+    base = dossier.get("base_record") or {}
+    ai_base = base.get("ai_base")
+    if ai_base is not None:
+        services = ai_base.get("recorded_services") or []
+        if services:
+            cards.append(f"{name} — verified base service flags: {', '.join(services)}. "
+                         "These are recorded capabilities, not proof of current stock, price or willingness.")
+        else:
+            cards.append(f"{name} — no base merchant or service flags. Never invent a service offer.")
+    text = str(description.get("description") or "").strip()
+    if len(text.split()) > 4:
+        cards.append(f"{name} — recorded class description ({description['plugin']}, {description['key']}; general skills and values, not a personal history): {text[:340]}")
+    rows = list(adapter.public_actor_speech(record_id, limit=5))
+    q = str(utterance or "").casefold()
+    tokens = {w for w in re.findall(r"[a-z]{4,}", q) if w not in {"what","know","about","would","think","should","there","their","here","your"}}
+    if tokens:
+        rows.sort(key=lambda r: -len(tokens.intersection(re.findall(r"[a-z]{4,}", (r["topic"]+" "+r["text"]).casefold()))))
+    for r in rows[:limit]:
+        cards.append(f"Public authored speech for {name} only ({r['plugin']}, topic {r['topic']}, winning INFO {r['info_id']}; quotation is not a triggered event or current stock): {r['text'][:320]}")
+    return cards
+
+
+def _grounded_actor_identity_reply(adapter, record_id, npc_name, utterance, active_cell=""):
+    """Answer explicit factual introductions and service inquiries from winning base records."""
+    q = " ".join(str(utterance or "").casefold().replace("’", "'").split())
+    # No substitution for requests to perform a service, creative roleplay, opinions or quest actions.
+    identify = bool(re.search(r"\b(?:tell me about yourself|tell me about your background|what(?:'s| is) your name|who are you)\b", q))
+    service = bool(re.search(r"\b(?:what (?:sort|kind|type) of services|what services|what business do you conduct|what is your trade|what do you sell)\b", q))
+    if not (identify or service):
+        return None
+    if re.search(r"\b(?:please|would you|can you|could you)\s+(?:give|sell|buy|repair|train|teach|unlock|send|take)\b", q):
+        return None
+    d = adapter.npc_dossier(record_id, include_dialogue=False, include_placements=False)
+    base = d.get("base_record") or {}
+    if not base or not base.get("name"):
+        return None
+    name = str(npc_name or base["name"]).strip()
+    role = str(base.get("class") or "").strip()
+    flags = list(dict.fromkeys((base.get("ai_base") or {}).get("recorded_services") or []))
+    goods = [x for x in flags if x in ("weapons","armor","clothing","books","ingredients","potions","magic items",
+                                      "miscellaneous goods","apparatus","lights","lockpicks","probes")]
+    skills = [label for key,label in (("repair items","repairs"),("repair service","repairs"),("training","training"),
+                                      ("spells","spells"),("enchanting","enchanting"),("spellmaking","spellmaking"))
+              if key in flags]
+    skills = list(dict.fromkeys(skills))
+    def join(items):
+        return ", ".join(items[:-1]) + (" and " if len(items)>1 else "") + items[-1] if items else ""
+    bits = []
+    if identify:
+        if role and role.casefold() not in ("unknown","none"):
+            role = re.sub(r"\s+Service$", "", role, flags=re.I).lower()
+            article = "an" if role[:1] in "aeiou" else "a"
+            bits.append(f"I'm {name}, {article} {role}.")
+        else:
+            bits.append(f"I'm {name}.")
+    if service or (identify and "business" in q):
+        if goods:
+            bits.append(f"I deal in {join(goods)}.")
+        if skills:
+            bits.append(f"I also provide {join(skills)}." if goods else f"My services include {join(skills)}.")
+        # No base service bit is not proof of no scripted service; let exact authored dialogue
+        # or a grounded model answer a specific service query when the base record is silent.
+        if not goods and not skills and not identify:
+            return None
+    if identify and "business" in q and not goods and not skills:
+        bits.append("What did you wish to discuss?")
+    return " ".join(bits) or None
+
+
+def _open_mic_group_evidence(adapter, participants, place, utterance):
+    """Resolve roles and places from the same read-only Morrowind records as direct talk."""
+    cards = []
+    for actor in participants:
+        record_id = str(actor.get("raw_id") or actor.get("id") or "").split("#", 1)[0]
+        record = adapter.record_profile(record_id)
+        if not record:
+            continue
+        home, role, factions = record
+        name = actor.get("name") or record_id
+        if role:
+            cards.append(f"{name} has recorded class {role}.")
+        cards.extend(_actor_public_evidence(adapter, record_id, name, utterance, limit=1))
+        # Home layouts are owner-specific. A group-wide prompt cannot expose them
+        # to every speaker merely because one resident is present.
+    for card in adapter.public_place_records(adapter.public_places_mentioned(utterance), limit=3).values():
+        cards.append(f"Public geography/services for {card['place']}: {card['fact']}")
+    return cards
+
+
+def _world_scene_history(listen_mem, is_continue):
+    if not is_continue:
+        return []
+    return [ln for t in (listen_mem.get("short_term") or []) if isinstance(t, dict) and t.get("role") == "model"
+            for ln in str(t.get("text") or "").splitlines() if ln.strip()][-6:]
+
+
+def _world_listen_plan(world_id, participants, request_data, perception, n_lines, player_text, is_continue, place,
+                       choice=None, direction=(), story=None):
+    """The world's plan for this group, as the AI DM directed it (choice, direction, story). Raises on failure: the
+    scene then fails visibly."""
+    return _world.plan_listen(world_id, participants, request_data, (perception or {}).get("presence") or "", n_lines,
+                              player_text=player_text, is_continue=is_continue, place=place,
+                              quotes=() if choice is not None else _world.quotes_for(world_id, participants, place),
+                              choice=choice, direction=direction, story=story)
+
+
+def _world_bark_speaker(display_name, raw_npc_id, target_data, creature):
+    speaker = {**(target_data if isinstance(target_data, dict) else {}), "name": display_name,
+               "raw_id": str(raw_npc_id or "").split("#", 1)[0]}
+    if creature:
+        speaker["type"] = "Creature"
+    return speaker
+
+
+def _world_bark_plan(world_id, display_name, raw_npc_id, target_data, request_data, private, place, creature,
+                     choice=None, angle="", lines=1):
+    return _world.plan_bark(world_id, _world_bark_speaker(display_name, raw_npc_id, target_data, creature), request_data,
+                            "hidden" if private else "near", place=place, choice=choice, angle=angle, lines=lines)
+# --- end world-engine ---
+
+
+_PAIR_RECENT_LINES: dict = {}  # lines a pair already said in earlier scenes
 
 def _presence_listen(perception, participants, request_data):
     """Smart presence radius: face to face, nearby or hidden decides how a group's talk treats the player."""
@@ -282,6 +647,8 @@ ENV_PATH = ".env"
 should_shutdown = False
 # memory_write_lock imported from mw_memory
 bg_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="AICoreBG")
+# One ordered voice lane. Text generation continues on the requesting thread.
+_mwse_scene_voice = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MWSESceneVoice")
 server_socket = None
 _shutdown_ref: list[bool] = [False]   # shared mutable ref for mw_ipc
 
@@ -314,12 +681,12 @@ def parse_env():
     api_key = ""
     model_name = "gemini-2.5-flash"
     fallback_model = "gemini-2.5-flash-lite"
-    lightweight_model = "gemma-3-12b-it"
+    lightweight_model = "google/gemma-4-e2b"
     provider = "gemini"
     openrouter_api_key = ""
-    openrouter_model = "anthropic/claude-3.5-sonnet"
+    openrouter_model = "nvidia/nemotron-3.5-super-vl:free"
     local_llm_url = "http://localhost:11434/v1"
-    local_llm_model = "llama3"
+    local_llm_model = "google/gemma-4-e2b"
     local_llm_api_key = "ollama"
     
     env_dict = {}
@@ -361,14 +728,30 @@ def parse_env():
     # Initialize modular voice framework
     sentient_voice.init_voice_config(env_dict)
 
-    # Auto-detect provider if user left API_PROVIDER as default
-    if provider == "gemini":
+    # An explicit provider selection must never silently change.
+    if "API_PROVIDER" not in env_dict and provider == "gemini":
         if openrouter_api_key and openrouter_api_key not in ("YOUR_API_KEY_HERE", "YOUR_OPENROUTER_API_KEY_HERE") and not api_key:
             provider = "openrouter"
         elif local_llm_url and local_llm_url != "http://localhost:11434/v1" and not api_key:
             provider = "local"
 
+    if provider == "gemini":
+        api_key = (os.environ.get("GEMINI_API_KEY") or api_key or "").strip()
+    if provider not in ("local", "gemini", "openrouter"):
+        print("[AI CORE ERROR] Unsupported provider in this portable build.")
+        return None, None, None, None
+    if provider == "openrouter":
+        openrouter_api_key = (os.environ.get("OPENROUTER_API_KEY") or openrouter_api_key).strip()
+        openrouter_model = (os.environ.get("OPENROUTER_MODEL") or openrouter_model).strip()
+
     LLM_CONFIG["provider"] = provider
+    LLM_CONFIG["game_data_bios"] = env_dict.get("NPC_BIO_MODE", "game_data").strip().lower() == "game_data"
+    LLM_CONFIG["openrouter_daily_gemini_fallback"] = (
+        env_dict.get("OPENROUTER_DAILY_GEMINI_FALLBACK", "").strip().lower() in ("1", "true", "yes", "on")
+    )
+    gemini_daily_key = (os.environ.get("GEMINI_API_KEY") or api_key).strip()
+    LLM_CONFIG["daily_cap_gemini_key"] = gemini_daily_key if gemini_daily_key and not gemini_daily_key.startswith("YOUR_") else ""
+    LLM_CONFIG["daily_cap_gemini_model"] = model_name
     LLM_CONFIG["openrouter_api_key"] = openrouter_api_key
     LLM_CONFIG["openrouter_model"] = openrouter_model or model_name
     LLM_CONFIG["local_llm_url"] = local_llm_url
@@ -494,12 +877,21 @@ def save_memory(world_id, entity_id, mem):
                     ),
                 )
                 db.commit()
+            heard_memory.remember_memory_entries(world_id, entity_id, "", clean_st)
         except Exception as e:
             print(f"[AI SQLITE ERROR] Failed to save memory to SQLite: {e}")
         db.close()
 
 
 def load_memory(world_id, entity_id):
+    """No AI summaries: stored long-term summaries and chunks are never loaded (and the next save clears them)."""
+    data = _load_memory_with_summaries(world_id, entity_id)
+    data["long_term_summary"] = ""
+    data["intermediate_chunks"] = []
+    return data
+
+
+def _load_memory_with_summaries(world_id, entity_id):
     loaded = False
     mem = {
         "long_term_summary": "",
@@ -511,7 +903,7 @@ def load_memory(world_id, entity_id):
     db = open_db(world_id)
     if db:
         cursor = db.cursor()
-        sql = "SELECT long_term_summary, intermediate_chunks, short_term, permanent_entries, world_id FROM character_memory WHERE LOWER(npc_id) = LOWER(?) ORDER BY (world_id = ?) DESC LIMIT 1;"
+        sql = "SELECT long_term_summary, intermediate_chunks, short_term, permanent_entries, world_id FROM character_memory WHERE LOWER(npc_id) = LOWER(?) AND world_id = ? LIMIT 1;"
         try:
             cursor.execute(sql, (entity_id, world_id))
             row = cursor.fetchone()
@@ -625,7 +1017,7 @@ def load_dm_state(world_id):
     db = open_db(world_id)
     if db:
         cursor = db.cursor()
-        sql = "SELECT archetype, mood, notes FROM dm_campaign_state ORDER BY (world_id = ?) DESC LIMIT 1;"
+        sql = "SELECT archetype, mood, notes FROM dm_campaign_state WHERE world_id = ? LIMIT 1;"
         try:
             cursor.execute(sql, (world_id,))
             row = cursor.fetchone()
@@ -661,6 +1053,14 @@ def save_dm_state(world_id, state):
 
 
 def load_action_log(world_id):
+    """No AI summaries: stored long-term summaries and chunks are never loaded (and the next save clears them)."""
+    data = _load_action_log_with_summaries(world_id)
+    data["long_term_summary"] = ""
+    data["intermediate_chunks"] = []
+    return data
+
+
+def _load_action_log_with_summaries(world_id):
     loaded = False
     act = {
         "long_term_summary": "",
@@ -670,7 +1070,7 @@ def load_action_log(world_id):
     db = open_db(world_id)
     if db:
         cursor = db.cursor()
-        sql = "SELECT long_term_summary, intermediate_chunks, short_term FROM action_logs ORDER BY (world_id = ?) DESC LIMIT 1;"
+        sql = "SELECT long_term_summary, intermediate_chunks, short_term FROM action_logs WHERE world_id = ? LIMIT 1;"
         try:
             cursor.execute(sql, (world_id,))
             row = cursor.fetchone()
@@ -744,29 +1144,24 @@ def save_quest_log(world_id, ql):
         db.close()
 
 def compress_quest_log(api_key, model_name, world_id, quest_log):
-    journal_entries = [entry for entry in quest_log.get("short_term", []) if entry.startswith("Journal:")]
-    
-    if len(journal_entries) >= 40:
-        print("[AI SCRIBE AUTO QUEST] Compressing quest log...")
-        prompt = prompt_generator.build_quest_compression_prompt(journal_entries)
-        prompt_generator.write_prompt_logic_info(world_id, "Quest Chunk Compression", None, prompt)
-        chunk_summary = call_gemini_single_prompt(api_key, model_name, prompt)
-        if chunk_summary:
-            print(f"[AI SCRIBE AUTO QUEST] Quest chunk summary synthesized: {chunk_summary}")
-            quest_log["intermediate_chunks"].append(chunk_summary)
-            
-        quest_log["short_term"] = [entry for entry in quest_log["short_term"] if not entry.startswith("Journal:")]
-        
-    if len(quest_log.get("intermediate_chunks", [])) >= 40:
-        print("[AI SCRIBE AUTO QUEST] Intermediate quest chunks limit reached. Synthesizing permanent history...")
-        prompt = prompt_generator.build_mega_quest_compression_prompt(quest_log.get('long_term_summary', ''), quest_log["intermediate_chunks"])
-        prompt_generator.write_prompt_logic_info(world_id, "Mega Quest Compression", None, prompt)
-        new_quest_lt = call_gemini_single_prompt(api_key, model_name, prompt)
-        if new_quest_lt:
-            quest_log["long_term_summary"] = new_quest_lt
-        quest_log["intermediate_chunks"] = []
+    """No AI summaries: past journal entries move to the permanent verbatim log, the newest 40 stay."""
+    journal = [e for e in quest_log.get("short_term", []) if str(e).startswith("Journal:")]
+    if len(journal) >= 40:
+        for e in journal[:-40]:
+            heard_memory.remember(world_id, "quest_journal", "said", "Journal", str(e), kind="journal")
+        drop = set(journal[:-40])
+        quest_log["short_term"] = [e for e in quest_log["short_term"] if e not in drop]
+    quest_log["intermediate_chunks"] = []
 
 def load_quest_log(world_id):
+    """No AI summaries: stored long-term summaries and chunks are never loaded (and the next save clears them)."""
+    data = _load_quest_log_with_summaries(world_id)
+    data["long_term_summary"] = ""
+    data["intermediate_chunks"] = []
+    return data
+
+
+def _load_quest_log_with_summaries(world_id):
     loaded = False
     ql = {
         "long_term_summary": "",
@@ -776,7 +1171,7 @@ def load_quest_log(world_id):
     db = open_db(world_id)
     if db:
         cursor = db.cursor()
-        sql = "SELECT long_term_summary, intermediate_chunks, short_term FROM quest_logs ORDER BY (world_id = ?) DESC LIMIT 1;"
+        sql = "SELECT long_term_summary, intermediate_chunks, short_term FROM quest_logs WHERE world_id = ? LIMIT 1;"
         try:
             cursor.execute(sql, (world_id,))
             row = cursor.fetchone()
@@ -841,20 +1236,20 @@ def _format_factions_list(factions):
 def load_player_status_from_env_json(world_id):
     path = os.path.join(get_world_dir(world_id), "environment.json")
     if not os.path.exists(path):
-        return "the player", "Dunmer", "Male", "Spellsword", "None"
+        return "the player", _race_or_missing("", "player: no environment.json data"), _field_or_missing("", "gender", "player: no environment.json data"), _field_or_missing("", "class", "player: no environment.json data"), "None"
     try:
         with open(path, 'r', encoding='utf-8') as f:
             data = json.load(f)
             player = data.get("player", {})
             name = player.get("name") or "the player"
-            race = player.get("race") or "Dunmer"
-            gender = player.get("gender") or "Male"
-            class_name = player.get("class") or "Spellsword"
+            race = _race_or_missing(player.get("race"), "player line904")
+            gender = _field_or_missing(player.get("gender"), "gender", "player line914")
+            class_name = _field_or_missing(player.get("class"), "class", "player line915")
             faction_str = _format_factions_list(player.get("factions", []))
             return name, race, gender, class_name, faction_str
     except Exception as e:
         print(f"[ERROR] load_player_status_from_env_json error: {e}")
-        return "the player", "Dunmer", "Male", "Spellsword", "None"
+        return "the player", _race_or_missing("", "player: no environment.json data"), _field_or_missing("", "gender", "player: no environment.json data"), _field_or_missing("", "class", "player: no environment.json data"), "None"
 
 
 def _append_organic_quest_context(ss, world_id):
@@ -1231,36 +1626,21 @@ def retrieve_relevant_narrative(prompt, permanent_entries, top_n=3):
     return res
 
 def _turn_knowledge_lines(world_id, prompt, narrator_mem, npc_mem, npc_id):
-    """Lore and memory looked up for what was just said, as prompt lines (may be empty)."""
-    lines = []
-    global_rag = retrieve_relevant_narrative(prompt, narrator_mem.get("permanent_entries", []))
-    if global_rag:
-        lines.append("### Relevant Global Knowledge")
-        lines.extend(f"- {entry}" for entry in global_rag)
-        lines.append("")
-    if npc_id != "Narrator" and npc_mem.get("permanent_entries"):
-        npc_rag = retrieve_relevant_narrative(prompt, npc_mem["permanent_entries"])
-        if npc_rag:
-            lines.append("### Deep Memory of This Relationship")
-            lines.extend(f"- {entry}" for entry in npc_rag)
-            lines.append("")
-    db_ref_entries = search_game_database(world_id, prompt)
-    if db_ref_entries:
-        lines.append("### Game Database Factsheet (ESM/ESP Records Referenced)")
-        lines.extend(f"- {entry}" for entry in db_ref_entries)
-        lines.append("")
-    custom_lore_entries = search_custom_lore(world_id, prompt)
-    if custom_lore_entries:
-        lines.append("### Custom Lore & Mod Information")
-        lines.extend(f"- {entry}" for entry in custom_lore_entries)
-        lines.append("")
-    return lines
+    """Scope retrieval before final NPC or narrator provider request assembly."""
+    return dialogue_context.retrieve_turn_knowledge(
+        world_id, prompt, narrator_mem, npc_mem, npc_id,
+        retrieve=retrieve_relevant_narrative, recall=heard_memory.recall,
+        search_db=search_game_database, search_custom=search_custom_lore,
+    )
+
 
 def _feed_player_turn(request_data, prompt, npc_name, greeting):
     """The player's side of a conversation turn, as the console shows it."""
     player = str((request_data.get("player_data") or {}).get("name") or request_data.get("player_name") or "You")
     text = " ".join(str(prompt or "").split())
-    if greeting:
+    if text.startswith("[TRADE RECEIPT] "):
+        console.feed(text.removeprefix("[TRADE RECEIPT] ").replace("This NPC", npc_name).replace("this NPC", npc_name).replace("The player", player) + ".", "quiet")
+    elif greeting:
         console.feed(f"{player} approaches {npc_name}.", "quiet")
     elif text.startswith("The player "):  # the game's notice of an item exchange
         for mine, theirs in ((" to you", f" to {npc_name}"), (" from you", f" from {npc_name}"), (" by you", f" by {npc_name}")):
@@ -1269,12 +1649,12 @@ def _feed_player_turn(request_data, prompt, npc_name, greeting):
     else:
         console.feed(f"{player}: {text}", "player")
 
-def _dialogue_observation(request_data):
+def _dialogue_observation(request_data, *, allow_saved_context=False):
     """This request's scene in the canonical shape both engine adapters share."""
     enriched = dict(request_data) if isinstance(request_data, dict) else {}
     # Hydrate missing player/nearby/world fields from persisted environment.json so
     # partial or legacy callers never send a blind scene to the model.
-    if not enriched.get("player_data") and not enriched.get("player"):
+    if allow_saved_context and not enriched.get("player_data") and not enriched.get("player"):
         world_id = sanitize_world_id(enriched.get("world_id", "default"))
         env_path = os.path.join(get_world_dir(world_id), "environment.json")
         if os.path.exists(env_path):
@@ -1343,6 +1723,9 @@ def extract_json_from_text(text):
     return None
 
 
+
+
+
 def call_openai_compatible_api(endpoint_url, api_key, model, system_instruction, conversation_history, max_tokens=600, headers_extra=None, response_mime_type=None, should_stop=None, on_sentence=None, on_line=None):
     """Delegate OpenAI-compatible chat completion to `sentient_core.llm_client`."""
     return llm_client.call_openai_compatible_api(
@@ -1361,13 +1744,14 @@ def call_openai_compatible_api(endpoint_url, api_key, model, system_instruction,
     )
 
 
-def call_gemini_api(api_key, model, system_instruction, conversation_history, max_tokens=600, fallback_model="gemini-2.5-flash-lite", response_mime_type=None, should_stop=None, on_sentence=None, on_line=None):
+def call_gemini_api(api_key, model, system_instruction, conversation_history, max_tokens=600, fallback_model="gemini-2.5-flash-lite", response_mime_type=None, should_stop=None, on_sentence=None, on_line=None, response_schema=None, ide_dialogue=False, single_attempt=False):
     """Route a model completion through `sentient_core.llm_client` (local-first default)."""
     # AI_REPLY_LANGUAGE: ask for spoken text in the player's language (no-op for English).
     lang_note = gameplay.language_instruction()
     if lang_note:
         system_instruction = f"{system_instruction or ''}{lang_note}"
-    return llm_client.call_llm(
+    started = time.perf_counter()
+    reply = llm_client.call_llm(
         api_key,
         model,
         system_instruction,
@@ -1376,15 +1760,19 @@ def call_gemini_api(api_key, model, system_instruction, conversation_history, ma
         max_tokens=max_tokens,
         fallback_model=fallback_model,
         response_mime_type=response_mime_type,
+        response_schema=response_schema,
         should_stop=should_stop,
         on_sentence=on_sentence,
         on_line=on_line,
         wait_for_local_llm=wait_for_autostarted_local_llm,
+        single_attempt=single_attempt,
     )
+    return reply
 
-def call_gemini_single_prompt(api_key, model, prompt, max_tokens=400, system_instruction="You are the Morrowind Master Mind chronicler, maintaining strict lore accuracy, dry authentic Third Era wit, and campaign chronicle consistency.", response_mime_type=None, should_stop=None):
+
+def call_gemini_single_prompt(api_key, model, prompt, max_tokens=400, system_instruction="You are the Morrowind Master Mind chronicler, maintaining strict lore accuracy, dry authentic Third Era wit, and campaign chronicle consistency.", response_mime_type=None, should_stop=None, single_attempt=False):
     history = [{"role": "user", "text": prompt}]
-    return call_gemini_api(api_key, model, system_instruction, history, max_tokens=max_tokens, response_mime_type=response_mime_type, should_stop=should_stop)
+    return call_gemini_api(api_key, model, system_instruction, history, max_tokens=max_tokens, response_mime_type=response_mime_type, should_stop=should_stop, single_attempt=single_attempt)
 
 def clean_utf8_to_ansi(text):
     if not text:
@@ -1446,6 +1834,38 @@ def load_target_stats_from_env(world_id, target_id):
         print(f"[ERROR] load_target_stats_from_env error: {e}")
     return None
 
+def _game_data_bio(raw_id, name, *, race="", role="", faction="", entity_type="NPC", canon=None):
+    """Use record facts, not inferred personality, for a model-free biography."""
+    canon = canon or {}
+    profile = _world_call("bio_record_profile", lambda: _world.engine().adapter.record_profile(raw_id))
+    home, record_role, record_factions = profile or ("", "", ())
+    def known(value):
+        text = str(value or "").strip()
+        return text if text.casefold() not in {"", "none", "unknown", "n/a", "null"} else ""
+    race = known(canon.get("race")) or known(race)
+    role = known(record_role) or known(canon.get("class")) or known(role)
+    home = known(home) or known(canon.get("residence")) or known(canon.get("cell"))
+    raw_factions = [record_factions] if isinstance(record_factions, str) else (record_factions or ())
+    factions = []
+    for value in (faction, canon.get("faction"), *raw_factions):
+        clean = known(value)
+        if clean and clean.casefold() not in {x.casefold() for x in factions}:
+            factions.append(clean)
+    facts = [f"Name: {known(name) or raw_id}", f"Type: {entity_type}"]
+    if race:
+        facts.append(f"Race or creature type: {race}")
+    if role:
+        facts.append(f"Role: {role}")
+    if factions:
+        facts.append(f"Faction: {', '.join(factions)}")
+    if home:
+        facts.append(f"Recorded home or post: {home}")
+    summary = "; ".join(facts) + "."
+    if known(canon.get("home_details")):
+        summary += " " + known(canon["home_details"])
+    return summary, "No personal goal is recorded."
+
+
 def get_or_create_personality(api_key, model_name, world_id, npc_id, npc_name, entity_type):
     if npc_id == "Narrator" or npc_id == "Eavesdrop_Session":
         return None, None
@@ -1461,7 +1881,7 @@ def get_or_create_personality(api_key, model_name, world_id, npc_id, npc_name, e
         # it asynchronously instead of starting a one-off LLM bio generation
         # inside an active conversation.
         cursor.execute(
-            "SELECT personality_summary, long_term_goals, initialized FROM character_personality WHERE npc_id = ? ORDER BY (world_id = ?) DESC LIMIT 1",
+            "SELECT personality_summary, long_term_goals, initialized FROM character_personality WHERE npc_id = ? AND world_id = ? LIMIT 1",
             (npc_id, world_id),
         )
         row = cursor.fetchone()
@@ -1487,7 +1907,7 @@ def get_or_create_personality(api_key, model_name, world_id, npc_id, npc_name, e
     target_stats = load_target_stats_from_env(world_id, npc_id) or {}
     t_name = target_stats.get('name', npc_name)
     t_type = target_stats.get('type', entity_type)
-    t_race = target_stats.get('race', 'Dunmer')
+    t_race = target_stats.get('race', '' if LLM_CONFIG.get("game_data_bios") else 'Dunmer')
     t_gender = target_stats.get('gender', 'Unknown')
     t_class = target_stats.get('class', 'citizen')
     t_level = target_stats.get('level', 1)
@@ -1496,7 +1916,14 @@ def get_or_create_personality(api_key, model_name, world_id, npc_id, npc_name, e
     t_cell = target_stats.get('cell') or "Seyda Neen"
 
     canon_entry = prompt_generator.get_canonical_npc_lore(str(npc_id or "").split("#", 1)[0], npc_name)
-    if canon_entry:
+    if LLM_CONFIG.get("game_data_bios"):
+        personality_summary, long_term_goals = _game_data_bio(
+            str(npc_id or "").split("#", 1)[0], t_name,
+            race=t_race, role=t_class, faction=t_faction, entity_type=t_type or entity_type,
+            canon=canon_entry,
+        )
+        init_flag = 1
+    elif canon_entry:
         personality_summary = str(
             canon_entry.get("home_details")
             or f"Established resident of {canon_entry.get('cell', t_cell)}."
@@ -1509,7 +1936,7 @@ def get_or_create_personality(api_key, model_name, world_id, npc_id, npc_name, e
     else:
         personality_summary, long_term_goals = dialogue_context.build_baseline_personality(
             t_name,
-            race=str(t_race or "Dunmer"),
+            race=_race_or_missing(t_race, "t_race line1573"),
             class_name=str(t_class or "citizen"),
             faction=str(t_faction or ""),
             cell=str(t_cell or "Vvardenfell"),
@@ -1563,6 +1990,7 @@ def background_should_wait():
         return active_interactive_count > 0 or time.monotonic() - last_interactive_end < CONVERSATION_QUIET_SECONDS
 
 _radiant_lock = threading.Lock()
+_cloud_scene_cell = {}  # latest game pose key, by save ID
 _AMBIENT_BARK_COOLDOWN_SECONDS = 120.0
 _ambient_bark_last = {}  # (world_id, npc_id.lower()) -> time.monotonic()
 _ambient_bark_lock = threading.Lock()
@@ -1596,7 +2024,8 @@ def _infer_actor_race(entity_id, raw_name="", race="", entity_type="NPC", creatu
         try:
             from sentient_core import name_generator as _ng
             return _ng.classify_creature_category(f"{entity_id or ''} {raw_name or ''}", creature_type=str(creature_type or ""))
-        except Exception:
+        except Exception as e:
+            print(f"[RACE ERROR] creature classify failed for {entity_id or raw_name}: {e}")
             return "creature"
     if raw_race and raw_race_low not in ("unknown", "none", "null", "creature", "npc"):
         return raw_race
@@ -1622,7 +2051,7 @@ def _infer_actor_race(entity_id, raw_name="", race="", entity_type="NPC", creatu
         return "Khajiit"
     if "argonian" in probe:
         return "Argonian"
-    return "Dunmer"
+    return _race_or_missing("", f"actor {entity_id or raw_name}: no live race and no known record")
 
 
 def _is_generic_actor_identity(entity_id, raw_name="", entity_type="", creature_type=""):
@@ -1645,7 +2074,8 @@ def _canonical_actor_key(entity_id, raw_name="", instance_id="", entity_type="",
     inst = str(instance_id or "").strip()
     if not base_id:
         return ""
-    if "#" in base_id or not inst:
+    # MWSE native reference ID is already unique; never append the same ID again.
+    if "#" in base_id or not inst or inst.casefold() == base_id.casefold():
         return base_id
     if not _is_generic_actor_identity(base_id, raw_name, entity_type=entity_type, creature_type=creature_type):
         return base_id
@@ -1936,7 +2366,7 @@ def _release_pregen_batch(batch, requeue=False):
             PENDING_PREGEN_QUEUE[:0] = batch
         PREGEN_IN_FLIGHT.difference_update(_pregen_key(c) for c in batch)
 
-def build_batch_personality_init_prompt(candidates):
+def build_batch_personality_init_prompt(candidates, *, object_envelope=False):
     char_descs = []
     for i, c in enumerate(candidates, 1):
         desc = (
@@ -1947,6 +2377,8 @@ def build_batch_personality_init_prompt(candidates):
         char_descs.append(desc)
     
     chars_text = "\n".join(char_descs)
+    response_shape = 'raw JSON object with a "bios" array' if object_envelope else "raw JSON array"
+    opening, closing = ('{"bios": [', ']}') if object_envelope else ("[", "]")
     prompt = (
         "You are the Morrowind Master Mind personality engine for The Elder Scrolls III: Morrowind.\n"
         "Generate a distinct, immersive, lore-accurate personality and 1-2 realistic long-term goals "
@@ -1957,14 +2389,14 @@ def build_batch_personality_init_prompt(candidates):
         "- Personality Summary: 1-2 sentences capturing their demeanor, accent/tone, and attitude toward life on Vvardenfell.\n"
         "- Long-term Goals: 1-2 practical motivations anchored to their current job, faction, or survival (no random desires to leave).\n"
         "- Maintain authentic Third Era lore (Dunmer pride/suspicion, Imperial commerce, Ashlander tradition, Guild duties).\n\n"
-        "Output MUST be a single raw JSON array containing an object for each character, matching this schema exactly:\n"
-        "[\n"
+        f"Output MUST be a single {response_shape} containing one entry per character, matching this shape:\n"
+        f"{opening}\n"
         "  {\n"
         '    "id": "<Exact character ID>",\n'
         '    "personality_summary": "<Summary text>",\n'
         '    "long_term_goals": "<Goals text>"\n'
         "  }\n"
-        "]"
+        f"{closing}"
     )
     return prompt
 
@@ -1978,6 +2410,8 @@ def discover_and_queue_nearby_entities(world_id, nearby_entities, active_cell):
         return
 
     new_candidates = []
+    scripted_count = 0
+    scripted = LLM_CONFIG.get("game_data_bios")
     db = open_db(world_id)
     cursor = db.cursor() if db else None
 
@@ -2008,7 +2442,7 @@ def discover_and_queue_nearby_entities(world_id, nearby_entities, active_cell):
                 creature_type=ent_creature_type,
             )
             c_gender = ent.get("gender") or stats.get("gender") or "Unknown"
-            c_class = ent.get("class") or stats.get("class") or ("creature" if "creature" in ent_type.lower() else "citizen")
+            c_class = ent.get("class") or stats.get("class") or ("" if scripted else ("creature" if "creature" in ent_type.lower() else "citizen"))
             c_faction = ent.get("faction") or stats.get("faction") or "None"
             ent_id, resolved_actor_name = _resolve_actor_identity(
                 world_id,
@@ -2066,6 +2500,27 @@ def discover_and_queue_nearby_entities(world_id, nearby_entities, active_cell):
                 # already have deterministic canon lore in data/esm_npc_canon.json. Seed them
                 # as initialized=1 immediately without spending background LLM tokens.
                 canon_entry = prompt_generator.get_canonical_npc_lore(base_ent_id, raw_actor_name)
+                if scripted:
+                    if cursor:
+                        try:
+                            summary, goals = _game_data_bio(
+                                raw_ent_id.split("#", 1)[0], resolved_actor_name,
+                                race=c_race, role=c_class, faction=c_faction,
+                                entity_type="Creature" if "creature" in ent_type.lower() else "NPC",
+                                canon=canon_entry,
+                            )
+                            cursor.execute("""INSERT OR REPLACE INTO character_personality
+                                              (world_id, npc_id, personality_summary, long_term_goals,
+                                               initialized, bio_revision, bio_fingerprint)
+                                              VALUES (?, ?, ?, ?, 1, ?, ?)""",
+                                           (world_id, ent_id, summary, goals, bio_revision, bio_fingerprint))
+                            db.commit()
+                            KNOWN_INITIALIZED_NPCS.add(cache_key)
+                            queued_ids.add(ent_id.lower())
+                            scripted_count += 1
+                        except Exception as ex:
+                            print(f"[AI CORE DISCOVERY] Could not save game-data bio: {ex}")
+                    continue  # A write failure also must not become a paid batch.
                 if canon_entry and cursor:
                     try:
                         canon_sum = canon_entry.get("home_details") or f"Established resident of {canon_entry.get('cell', active_cell)}."
@@ -2120,6 +2575,8 @@ def discover_and_queue_nearby_entities(world_id, nearby_entities, active_cell):
         except Exception:
             pass
 
+    if scripted_count:
+        console.feed(f"Bios built from game data for {scripted_count} nearby people (0 AI calls).", "quiet", log=False)
     if new_candidates:
         print(f"[AI CORE DISCOVERY] Discovered {len(new_candidates)} uninitialized NPC(s) in {active_cell}: {', '.join(c['name'] for c in new_candidates)}. Queued for batch pre-generation.")
         PREGEN_EVENT.set()
@@ -2233,6 +2690,10 @@ def batch_pregen_worker(api_key, default_model, lightweight_model):
     def _pregen_should_stop():
         return background_should_wait() or _radiant_lock.locked()
 
+    # Only background biographies are throttled. Direct dialogue and ambient scenes
+    # don't share this clock. Let a single newly discovered NPC wait for its neighbors.
+    cloud_pregen = LLM_CONFIG.get("provider") in ("openrouter", "gemini")
+    next_cloud_bio_at = time.monotonic() + 10.0
     while not should_shutdown:
         try:
             PREGEN_EVENT.wait(timeout=2.0)
@@ -2240,7 +2701,7 @@ def batch_pregen_worker(api_key, default_model, lightweight_model):
 
             # Debounce briefly to collect all nearby NPCs in cell
             time.sleep(1.0)
-            if _pregen_should_stop():
+            if _pregen_should_stop() or (cloud_pregen and time.monotonic() < next_cloud_bio_at):
                 continue
 
             # Up to 4 candidates per call so local models finish cleanly without mid-JSON truncation
@@ -2249,21 +2710,28 @@ def batch_pregen_worker(api_key, default_model, lightweight_model):
                 by_world.setdefault(c["world_id"], []).append(c)
 
             for w_id, cand_list in by_world.items():
-                if _pregen_should_stop():
+                if _pregen_should_stop() or (cloud_pregen and time.monotonic() < next_cloud_bio_at):
                     _release_pregen_batch(cand_list, requeue=True)
                     continue
+                if cloud_pregen:
+                    next_cloud_bio_at = time.monotonic() + 30.0
                 started = time.perf_counter()
                 stopped = False
                 saved = 0
                 try:
+                    use_object = LLM_CONFIG.get("provider") == "openrouter"
                     raw_json = call_gemini_single_prompt(
                         api_key=api_key,
                         model=lightweight_model or default_model,
-                        prompt=build_batch_personality_init_prompt(cand_list),
+                        prompt=build_batch_personality_init_prompt(cand_list, object_envelope=use_object),
                         max_tokens=max(600, min(1400, len(cand_list) * 260)),
-                        system_instruction="You are the Morrowind Master Mind personality engine. Output strictly a JSON array.",
+                        system_instruction=(
+                            'You are the Morrowind Master Mind personality engine. Output one JSON object with a "bios" array.'
+                            if use_object else "You are the Morrowind Master Mind personality engine. Output strictly a JSON array."
+                        ),
                         response_mime_type="application/json",
                         should_stop=_pregen_should_stop,
+                        single_attempt=cloud_pregen,
                     )
                     saved = _save_pregenerated_bios(w_id, cand_list, raw_json)
                 except StreamStopped:
@@ -2355,6 +2823,191 @@ def persist_organic_quest_seed(world_id, quest):
         db.close()
 
 
+
+def _grounded_observation_reply(prompt, request, earlier):
+    """Answer a direct question about present state or the actual transcript before asking a model to guess."""
+    q = " ".join(str(prompt or "").strip().split())
+    low = q.casefold()
+    memory_question = re.search(r"\b(?:what did i (?:ask|say|tell)\b|do you remember (?:what|anything) i (?:said|asked|told)\b|"
+                                r"do you remember our (?:earlier|previous) conversation\b)", low)
+    if memory_question:
+        ignored = {"what","about","before","earlier","remember","anything","said","asked","ask","told","tell",
+                   "you","have","conversation","previous","this","that","your","our","from","did"}
+        tokens = {w for w in re.findall(r"[a-z]{4,}", low) if w not in ignored}
+        prior = []
+        for item in reversed(list(earlier or ())[-30:]):
+            if not isinstance(item,dict) or item.get("role")!="user":
+                continue
+            text = str(item.get("text") or "").strip()
+            if text.startswith("[Context for this turn]"):
+                text = text.rsplit("\n\n",1)[-1].strip()
+            if not text or text.startswith(("[","System:","Greet the player","Describe")) or text==q:
+                continue
+            if len(text)>250:
+                continue
+            prior.append(text)
+        if not prior:
+            return "We've only just spoken. I don't recall an earlier conversation about that."
+        selected = next((v for v in prior if not tokens or tokens.intersection(re.findall(r"[a-z]{4,}",v.casefold()))),None)
+        if selected is None:
+            return "I remember speaking with you, but I don't recall that particular detail."
+        quote = selected.replace('"', "'").strip()
+        return 'You said, "' + quote + ('"' if quote[-1] in ".!?" else '."')
+    physical = re.search(r"\b(?:gate|door)\b",low)
+    state = re.search(r"\b(?:locked|unlocked|open|closed|shut|latched)\b",low)
+    if physical and state and ("?" in q or re.search(r"\b(?:is|whether|was|do you know)\b",low)):
+        # The player's nearby list is not automatically the NPC's observation.
+        # Only explicit NPC visibility plus a live boolean can authorize a claim.
+        noun=physical.group(0)
+        candidates=[]
+        for obj in request.get("nearby_entities") or []:
+            if not isinstance(obj,dict):continue
+            kind=str(obj.get("type") or obj.get("entity_type") or "").casefold()
+            name=str(obj.get("name") or "").casefold()
+            if kind!="door" or noun not in name:continue
+            if not (obj.get("seen_by_target") is True or obj.get("los_to_npc") is True):continue
+            candidates.append(obj)
+        if len(candidates)==1:
+            obj=candidates[0]
+            if state.group(0) in ("locked","unlocked","latched") and type(obj.get("locked")) is bool:
+                return f"As far as I can see, the {noun} is " + ("locked." if obj["locked"] else "unlocked.")
+            if state.group(0) in ("open","closed","shut") and type(obj.get("open")) is bool:
+                return f"As far as I can see, the {noun} is " + ("open." if obj["open"] else "closed.")
+        return f"I can't tell you whether the {noun} is {state.group(0)} from here."
+    return None
+
+
+def _grounded_service_reply(world_id, npc_id, raw_id, npc_name, prompt, request, target):
+    """An observed room visit, tracked in the existing organic quest and save database."""
+    text = " ".join(str(prompt or "").casefold().replace("\u2019", "'").split())
+    if not text or text.startswith(("greet the player", "speak a short", "the player ", "describe what")):
+        return None
+    ask = bool(re.search(r"\b(?:i (?:want|wish|would like|hope) to serve|may i serve|can i serve|"
+                         r"let me serve|offer my service|enter your service|swear fealty|"
+                         r"want to work for you|can i work for you|do you have (?:any )?work)\b", text))
+    accept = bool(re.fullmatch(r"(?:i accept(?: the task)?|i(?:'ll| will) do it|i take the task|i agree to the task)[.! ]*", text))
+    decline = bool(re.fullmatch(r"(?:i decline(?: the task)?|i refuse the task|i won't do it)[.! ]*", text))
+    report = bool(re.search(r"\b(?:i (?:went|visited|reached|made it)|i(?:'ve| have) been|"
+                            r"reporting back|the (?:job|task) is done|i (?:finished|completed) the (?:job|task))\b", text))
+    if not any((ask, accept, decline, report)):
+        return None
+    if target.get("in_combat") or target.get("hostile") or request.get("in_combat"):
+        return "This is no time to offer me service."
+    place = str(request.get("active_cell") or (request.get("player_data") or {}).get("cell") or "").strip()
+    record_id = str(raw_id or "").split("#", 1)[0]
+    if not record_id:
+        return None
+    # The ID is stable across save forks; each save already has its own quest rows.
+    qid = "grounded_service_" + hashlib.sha1(str(npc_id).casefold().encode()).hexdigest()[:18]
+    db = open_db(world_id)
+    if not db:
+        return "I cannot take on a pledge just now." if ask else None
+    try:
+        with db:
+            row = db.execute("SELECT title,status,location FROM custom_quests WHERE quest_id=? AND world_id=?",
+                             (qid, world_id)).fetchone()
+            if row:
+                title, status, room = row
+                name = room.split(",", 1)[-1].strip()
+                if status == "offered":
+                    if accept or decline:
+                        new = "active" if accept else "declined"
+                        db.execute("UPDATE custom_quests SET status=? WHERE quest_id=? AND status='offered'", (new,qid))
+                        return ("Very well. Go to the " + name + " and report back to me.") if accept else "Then we have no agreement."
+                    return ("I haven't heard your answer. Will you go to the " + name + " for me?") if ask or report else None
+                if status == "active":
+                    return "Go to the " + name + " first. Then come back to me."
+                if status == "objective_met":
+                    if report:
+                        db.execute("UPDATE custom_quests SET status='completed' WHERE quest_id=? AND status='objective_met'", (qid,))
+                        return "You've kept your word. You have my thanks. That was a personal service, not a rank."
+                    return "You've reached the " + name + ". Report back when you're ready to speak about it."
+                if status == "completed":
+                    return "You kept your word when I last asked. I have no new work for you just now." if ask or report else None
+                if not ask:
+                    return None
+            if not ask:
+                return None
+            profile = _world.engine().adapter.record_profile(record_id)
+            if not profile:
+                return "I can't offer you a post."
+            home, role, _record_factions = profile
+            authority = re.search(r"\b(?:lord|lady|steward|master|captain|magistrate|guildmaster|chief|abbot)\b",
+                                  str(npc_name) + " " + str(role), re.I)
+            if not authority or not home or not place:
+                return "I have no authority to take you into service here."
+            raw_disposition = target.get("disposition")
+            if raw_disposition is None and isinstance(target.get("stats"), dict):
+                raw_disposition = target["stats"].get("disposition")
+            try:
+                disposition = float(raw_disposition) if raw_disposition is not None else None
+            except (ValueError, TypeError):
+                disposition = None
+            if disposition is not None and disposition < 35:
+                return "No. I don't know you well enough to trust you with my business."
+            if home.casefold() != place.casefold():
+                return "Speak to me at my usual post before we discuss service."
+            rooms = _world.engine().adapter.local_rooms(place, home)
+            if not rooms:
+                return "I have no suitable duty to offer you here."
+            # Only named, reachable rooms. Choose by role; ties are stable for this actor and save.
+            interests = ("cellar", "store", "kitchen") if re.search(r"\b(?:lord|lady|steward|master)\b",
+                                                                   str(npc_name).casefold()) else ("hall", "gate", "court")
+            room = min(rooms, key=lambda name: (
+                not any(term in name.split(",",1)[-1].casefold() for term in interests),
+                hashlib.sha256((qid + name).encode()).hexdigest()))
+            short = room.split(",",1)[-1].strip()
+            objective = f"Visit {room}, then report back to {npc_name}."
+            if row:
+                db.execute("""UPDATE custom_quests SET title=?,description=?,location=?,status='offered',objectives=?
+                              WHERE quest_id=? AND status='declined'""",
+                           (f"A duty for {npc_name}", objective, room, json.dumps([objective]), qid))
+            else:
+                db.execute("""INSERT OR IGNORE INTO custom_quests
+                    (quest_id,world_id,title,description,giver_npc_id,status,faction_id,location,objectives,provenance)
+                    VALUES (?,?,?,?,?,'offered','',?,?,?)""",
+                    (qid,world_id,f"A duty for {npc_name}",objective,str(npc_id),room,json.dumps([objective]),
+                     json.dumps({"source":"grounded_service","objective":"room_visit_then_report"})))
+            return "If you want to serve, start with a small duty. Visit the " + short + " and report back. Do you accept?"
+    finally:
+        db.close()
+
+
+def _grounded_room_arrival(world_id, request):
+    entry = request.get("room_arrival")
+    if not isinstance(entry, dict):
+        return False
+    origin, room = (str(entry.get(k) or "").strip() for k in ("from_cell", "to_cell"))
+    if not entry.get("interior") or not room or room.casefold() == origin.casefold():
+        return True
+    player = str((request.get("player_data") or {}).get("name") or "").strip()
+    witnesses = []
+    for actor in (request.get("nearby_entities") or [])[:40]:
+        if not isinstance(actor, dict) or str(actor.get("type") or "").casefold() != "npc":
+            continue
+        sight, detect = actor.get("line_of_sight") or {}, actor.get("detection") or {}
+        hp = ((actor.get("stats") or {}).get("health") or {}).get("current")
+        if (sight.get("visible") is True and detect.get("detected") is True
+                and isinstance(hp, (int,float)) and hp > 0 and actor.get("name")
+                and isinstance(actor.get("distance"), (int,float)) and actor["distance"] <= 500):
+            witnesses.append(str(actor["name"]))
+    if player and witnesses:
+        _world.engine().event(world_id, "room_visit",
+                              {"who":player,"where":room,"text":f"{player} arrived in {room}","public":False}, witnesses)
+    # Quest evidence is player state, never automatically assigned to any NPC as knowledge.
+    db = open_db(world_id)
+    if db:
+        try:
+            with db:
+                cur = db.execute("""UPDATE custom_quests SET status='objective_met'
+                    WHERE world_id=? AND status='active' AND location=? COLLATE NOCASE
+                    AND quest_id GLOB 'grounded_service_*'""",(world_id,room))
+                if cur.rowcount:
+                    print(f"[GROUNDED SERVICE] Engine confirmed arrival in {room}")
+        finally:
+            db.close()
+    return True
+
 def handle_action_compression(api_key, model_name, world_id, act, custom_sys_prompt):
     if len(act.get("short_term", [])) >= 12:
         if background_should_wait():
@@ -2369,6 +3022,8 @@ def handle_action_compression(api_key, model_name, world_id, act, custom_sys_pro
         dm_title = state.get("archetype", "The Vvardenfell Chronicler")
 
         actions_to_compress = list(act.get("short_term", []))
+        for _a in actions_to_compress[:-2]:
+            heard_memory.remember(world_id, "player_actions", "said", "Player", str(_a), kind="event")
         prompt = prompt_generator.build_unified_action_compression_prompt(
             p_name, p_race, p_gender, p_class, p_factions, env_context, actions_to_compress,
             dm_title, state, quest_log.get("long_term_summary"), quest_log.get("intermediate_chunks"),
@@ -2393,7 +3048,7 @@ def handle_action_compression(api_key, model_name, world_id, act, custom_sys_pro
             u_data = extract_json_from_text(raw_reply)
             if u_data and isinstance(u_data, dict):
                 # 1. Action Chunk Summary + World Chronicle
-                chunk_summary = u_data.get("chunk_summary", "")
+                chunk_summary = ""  # no AI summaries (user rule): ignored
                 if chunk_summary:
                     clean_chunk = strip_memory_markdown(clean_utf8_to_ansi(chunk_summary))
                     act["intermediate_chunks"].append(clean_chunk)
@@ -2414,7 +3069,7 @@ def handle_action_compression(api_key, model_name, world_id, act, custom_sys_pro
                     save_dm_state(world_id, state)
                     
                 # 3. Quest Journal Entry
-                journal_entry = u_data.get("journal_entry", "")
+                journal_entry = ""  # no AI summaries (user rule): ignored
                 if journal_entry:
                     clean_entry = strip_memory_markdown(clean_utf8_to_ansi(journal_entry))
                     if clean_entry:
@@ -2433,7 +3088,7 @@ def handle_action_compression(api_key, model_name, world_id, act, custom_sys_pro
                         print(f"[AI CORE QUEST] Failed to store organic quest seed: {quest_error}")
                         
                 # 4. DM Internal Campaign Thought
-                dm_thought = u_data.get("dm_thought", "")
+                dm_thought = ""  # no AI summaries (user rule): ignored
                 if dm_thought:
                     clean_thought = strip_memory_markdown(clean_utf8_to_ansi(dm_thought))
                     if clean_thought:
@@ -2452,7 +3107,7 @@ def handle_action_compression(api_key, model_name, world_id, act, custom_sys_pro
                 act["short_term"] = act["short_term"][-30:]
             return
             
-        if len(act["intermediate_chunks"]) >= 12:
+        if False:  # no AI summaries (user rule): mega action summary removed
             try:
                 prompt_m = prompt_generator.build_mega_action_compression_prompt(p_name, p_race, p_gender, p_class, p_factions, act.get('long_term_summary', ''), act["intermediate_chunks"])
                 prompt_generator.write_prompt_logic_info(world_id, "Mega Action Log Compression", None, prompt_m)
@@ -2479,6 +3134,14 @@ def handle_compression(api_key, model_name, world_id, entity_id, mem, is_narrato
             to_compress = list(mem["short_term"][:-4]) if len(mem["short_term"]) > 6 else list(mem["short_term"])
             tail_keep = list(mem["short_term"][-4:]) if len(mem["short_term"]) > 6 else list(mem["short_term"][-2:])
 
+        # No AI summaries. NPC words are already in the permanent log (heard_memory, via save_memory);
+        # the narrator's dropped entries are logged verbatim here before the trim.
+        if is_narrator:
+            for _e in to_compress:
+                _t = str(_e.get("text") or "") if isinstance(_e, dict) else str(_e)
+                heard_memory.remember(world_id, "narrator_log", "said", "Narrator", _t, kind="narration")
+        mem["short_term"] = tail_keep
+        return
         prompt = prompt_generator.build_short_term_compression_prompt(entity_id, is_narrator, to_compress)
         prompt_generator.write_prompt_logic_info(world_id, f"Short-term Memory Compression: {entity_id}", None, prompt)
         try:
@@ -2885,12 +3548,12 @@ def _evaluate_listen_player_perception(participants, request_data, world_id):
         stealth_context = (
             f"The player is standing openly in direct line of sight and detected only {min_d} units away. "
             "The speakers remain focused on their own conversation, though they may naturally lower their voices "
-            "or wrap up private remarks ('Hush, we have company...') without turning hostile."
+            "or wrap up private remarks ('Hush, we have company...') without turning hostile. The player can hear every word: never talk about them in the third person ('he', 'she', 'this traveler', 'that stranger') or remark on them while they stand within earshot."
         )
     else:
         stealth_context = (
             f"Someone is visible across the room ({min_d} units away), not part of this group. "
-            "The speakers remain focused exclusively on each other and their own affairs."
+            "The speakers remain focused exclusively on each other and their own affairs. The player can hear every word: never talk about them in the third person ('he', 'she', 'this traveler', 'that stranger') or remark on them while they stand within earshot."
         )
 
     return {
@@ -2923,6 +3586,16 @@ def _build_lean_listen_env_context(world_id, active_cell, participants, player_c
         pass
     present_names = [str(p.get("name") or p.get("id") or "Resident") for p in participants]
     lines.append(f"- **Speakers Present Together**: {', '.join(present_names)}")
+    role_bits = []
+    for p in participants:
+        nm = str(p.get("name") or p.get("id") or "")
+        m = re.search(r"\(([^)]+)\)\s*$", nm)
+        bits = [b for b in (m.group(1) if m else "", p.get("class"), p.get("faction")) if b and str(b).strip()]
+        if nm and bits:
+            role_bits.append(f"{nm.split(' (')[0]} is a {', '.join(dict.fromkeys(str(b) for b in bits))}")
+    if role_bits:
+        lines.append(f"- **Who They Are**: {'; '.join(role_bits)}. Their talk fits this role and this place.")
+    lines.append(f"- **What They Are Doing**: standing together here at {active_cell or PROFILE.default_region}, talking.")
     if not player_can_be_included:
         if recent_witnesses:
             lines.append(
@@ -2931,6 +3604,111 @@ def _build_lean_listen_env_context(world_id, active_cell, participants, player_c
         else:
             lines.append("- **Player Presence**: Not visible / undetected — strictly excluded from this scene.")
     return "\n".join(lines)
+
+
+
+def _npc_scene_place(world_id, participants, active_cell):
+    """Where the talking NPCs stand, told the way a local would: 'in the wilds northwest of Riverwood
+    (a settlement), toward Bleak Falls Barrow (a ruin)'. Uses the NPCs' own positions from the pose feed (they
+    stand still while talking, so it never goes stale) and the named map markers of the player's load order."""
+    try:
+        import math as _m
+        lm_mod = _live_map_module() if "_live_map_module" in globals() else __import__("sentient_core.live_map", fromlist=["x"])
+        paths = []
+        try:
+            paths.append(os.path.join(os.path.dirname(get_world_dir(world_id)), ".live_pose.json"))
+        except Exception as dir_err:
+            print(f"[AI CORE ERROR] Scene place: no world folder for {world_id}: {dir_err}")
+        if "_LIVE_MAP_DATA" in globals():
+            paths.append(os.path.join(str(globals()["_LIVE_MAP_DATA"]), "worlds", ".live_pose.json"))
+        data = {}
+        for pth in paths:
+            if os.path.isfile(pth):
+                data = lm_mod.read_pose(__import__("pathlib").Path(pth)) or {}
+                if data:
+                    break
+        pose = data.get("pose") if isinstance(data.get("pose"), dict) else None
+        if not pose or pose.get("interior"):
+            return ""
+        want_ids, want_names = set(), set()
+        for p in participants or []:
+            if not isinstance(p, dict):
+                continue
+            for k in ("raw_id", "id", "instance_id", "ref_id", "refId"):
+                v = str(p.get(k) or "").split("#", 1)[0].strip().lower().replace("0x", "")
+                if v:
+                    want_ids.add(v.lstrip("0") or "0")
+            for k in ("raw_name", "name"):
+                v = str(p.get(k) or "").strip().lower()
+                if v:
+                    want_names.add(v)
+        pts = []
+        for a in data.get("actors") or []:
+            if not isinstance(a, dict):
+                continue
+            aid = str(a.get("id") or "").lower().replace("0x", "").lstrip("0") or "0"
+            if aid in want_ids or str(a.get("name") or "").strip().lower() in want_names:
+                try:
+                    pts.append((float(a["x"]), float(a["y"])))
+                except (KeyError, TypeError, ValueError):
+                    pass
+        if not pts:
+            pts = [(float(pose["x"]), float(pose["y"]))]
+        x = sum(p[0] for p in pts) / len(pts)
+        y = sum(p[1] for p in pts) / len(pts)
+        lm = _live_map()
+        wid = lm._world_for(pose) if hasattr(lm, "_world_for") else None
+        marks = lm.markers(wid) if wid is not None else lm.markers()
+        marks = sorted((m for m in marks if m.get("name")), key=lambda m: _m.hypot(m["x"] - x, m["y"] - y))
+        if not marks:
+            return ""
+
+        def _kind(m):
+            k = str(m.get("type") or "").strip().lower().replace("_", " ")
+            return f" ({'an' if k[:1] in 'aeiou' else 'a'} {k})" if k else ""
+
+        def _dir(m):
+            ang = _m.degrees(_m.atan2(y - m["y"], x - m["x"]))  # +y is north in every Bethesda world
+            names = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"]
+            return names[int(((ang + 22.5) % 360) // 45)]
+
+        m1 = marks[0]
+        d1 = _m.hypot(m1["x"] - x, m1["y"] - y)
+        if d1 <= 2500:
+            text = f"at {m1['name']}{_kind(m1)}"
+        elif d1 <= 9000:
+            text = f"just {_dir(m1)} of {m1['name']}{_kind(m1)}"
+        elif d1 <= 30000:
+            text = f"out in the open {_dir(m1)} of {m1['name']}{_kind(m1)}"
+        else:
+            text = f"in the wilds, a long way {_dir(m1)} of {m1['name']}{_kind(m1)}"
+        if len(marks) > 1 and d1 > 2500:
+            m2 = marks[1]
+            if _m.hypot(m2["x"] - x, m2["y"] - y) <= max(9000, d1 * 1.6):
+                text += f", toward {m2['name']}{_kind(m2)}"
+        if m1["name"].lower() in str(active_cell or "").lower() and d1 <= 2500:
+            return ""
+        return text
+    except Exception as _place_err:
+        print(f"[AI CORE WARNING] NPC scene place failed: {_place_err}")
+        return ""
+
+_LOCAL_TRAVEL_PROMISE = re.compile(
+    r"\b(?:i|we)(?:'ll|\s+(?:will|shall|must|am going to|are going to))\s+"
+    r"(?:go|head|ride|walk|travel|leave|set off|make for|saddle|depart|send|dispatch)\b"
+    r"|\blet(?:'s| us| me)\s+(?:go|head|ride|walk|travel|leave|set off|saddle|send|dispatch)\b",
+    re.I,
+)
+
+
+def _local_talk_echo(say, delivered):
+    words = re.findall(r"\w+", say.casefold())
+    chunks = {tuple(words[i:i+6]) for i in range(max(0,len(words)-5))}
+    for item in delivered[-5:]:
+        other = re.findall(r"\w+", str(item.get("text") or "").casefold())
+        if any(tuple(other[i:i+6]) in chunks for i in range(max(0,len(other)-5))):
+            return True
+    return False
 
 
 def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *, is_radiant=False):
@@ -2962,6 +3740,10 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
     try:
         record_sightings_from_payload(world_id, request_data)
         active_cell = request_data.get("active_cell") or "the area"
+        _scene_spot = _npc_scene_place(world_id, participants, active_cell)
+        if _scene_spot:
+            active_cell = f"{active_cell}, {_scene_spot}" if active_cell and active_cell != "the area" else _scene_spot
+            request_data = {**request_data, "active_cell": active_cell}
         participants = [_resolve_actor_dict(world_id, p) for p in participants]
         if isinstance(raw_candidate_groups, list):
             raw_candidate_groups = [
@@ -3007,49 +3789,17 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
             except Exception:
                 pass
 
-        has_dm_casting_context = (
-            ("candidate_groups" in request_data)
-            or ("scene_round" in request_data)
-            or ("previous_participants" in request_data)
-            or ("is_continue" in request_data)
-            or bool(nearby_entities)
-            or bool(listen_mem.get("short_term"))
-            or bool(request_data.get("dm_direct"))
-        )
-
-        def _dm_llm_call(dm_sys: str, dm_prompt: str) -> str:
-            return call_gemini_single_prompt(
-                api_key,
-                model_name,
-                dm_prompt,
-                max_tokens=110,
-                system_instruction=dm_sys,
-                response_mime_type="application/json",
-                should_stop=background_should_wait if is_radiant else None,
-            )
-
-        try:
-            dm_scene = dm_director.direct_listen_scene(
-                world_id,
-                participants,
-                llm_call=_dm_llm_call if has_dm_casting_context else None,
-                candidate_groups=raw_candidate_groups,
-                nearby_entities=nearby_entities,
-                previous_participants=previous_participants,
-                recent_transcript=listen_mem.get("short_term") or [],
-                active_cell=active_cell,
-                weather=dm_weather,
-                game_time=dm_game_time,
-                is_continue=raw_is_continue,
-                scene_round=raw_scene_round,
-                is_radiant=is_radiant,
-                player_can_be_included=initial_perception["player_can_be_included"],
-                recently_detected_by=initial_perception.get("recent_witnesses") or [],
-                canon_lookup=lambda aid, aname: prompt_generator.get_canonical_npc_lore(str(aid or "").split("#", 1)[0], aname),
-            )
-        except StreamStopped:
-            print("[AI CORE RADIANT] Yielded DM scene casting to player conversation.")
-            return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
+        # Cast from known actors and scene state without a model round trip.
+        dm_scene = ({"mode":"conversation","participants":participants,"is_continue":False,
+                     "scene_action":"new_scene","scene_round":1,"dm_source":"player_group"}
+                    if request_data.get("open_mic_group") is True and len(participants) >= 2 else
+                    dm_director.choose_listen_scene(
+            world_id, participants, candidate_groups=raw_candidate_groups,
+            nearby_entities=nearby_entities, previous_participants=previous_participants,
+            active_cell=active_cell, is_continue=raw_is_continue, scene_round=raw_scene_round,
+            is_radiant=is_radiant, player_can_be_included=initial_perception["player_can_be_included"],
+            recently_detected_by=initial_perception.get("recent_witnesses") or [],
+        ))
 
         if dm_scene.get("mode") == "bark" and not is_radiant:
             bark_actor = dm_scene.get("bark_actor") if isinstance(dm_scene.get("bark_actor"), dict) else {}
@@ -3080,6 +3830,7 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
                 "detected_player": bark_det,
                 "distance_to_player": bark_dist,
                 "bark_mode": bark_mode,
+                "self_interlude": bark_mode == "self",
                 "dm_cue": dm_scene.get("dm_beat") or "",
                 "player_data": request_data.get("player_data") or {},
                 "nearby_entities": nearby_entities,
@@ -3118,6 +3869,9 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
             }
 
         participants = list(dm_scene.get("participants") or participants)[:5]
+        if is_radiant:
+            available = [str(len(group)) for group in (raw_candidate_groups or []) if group]
+            print(f"[AI CORE DM CAST] viable candidate sizes={','.join(available) or 'none'}; chosen={len(participants)}")
         effective_is_continue = bool(dm_scene.get("is_continue", False))
         effective_scene_action = str(dm_scene.get("scene_action") or ("continue" if effective_is_continue else "new_scene"))
         effective_scene_round = int(dm_scene.get("scene_round") or 1)
@@ -3125,6 +3879,11 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
 
         npc_names = []
         npc_ids = []
+        if is_radiant and request_data.get("mwse_stage"):
+            mw_ipc.emit_status({"mwse_cast": [
+                {"id": p.get("raw_id") or p.get("id"), "name": p.get("raw_name") or p.get("name")}
+                for p in participants
+            ]})
         participant_sheets = []
         rel_entries = []
         participant_by_key = {}
@@ -3137,6 +3896,9 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
             canon_name = str(p_obj.get("raw_name") or name or "")
             canon = prompt_generator.get_canonical_npc_lore(canon_id, canon_name) or {}
             race = p_obj.get("race") or canon.get("race") or "Unknown"
+            record_sex = _world.engine().adapter.record_sex(canon_id) if str(p_type).lower() == "npc" else ""
+            if record_sex:
+                p_obj["gender"] = record_sex
             gender = p_obj.get("gender") or canon.get("gender") or "Unknown"
             class_name = p_obj.get("class") or canon.get("class") or "Unknown"
             faction = p_obj.get("faction") or canon.get("faction") or "None"
@@ -3168,27 +3930,10 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
                     svc_str = ", ".join(svcs) if isinstance(svcs, list) else str(svcs)
                     if svc_str:
                         sheet += f"- **Services**: {svc_str}\n"
-                if canon.get("canon_facts"):
-                    facts = canon["canon_facts"]
-                    if isinstance(facts, list):
-                        facts_str = " | ".join(str(x) for x in facts[:3] if x)
-                    else:
-                        facts_str = str(facts)[:240]
-                    if facts_str:
-                        sheet += f"- **Canon Knowledge**: {facts_str}\n"
+                # Private canonical knowledge must be supplied to that speaker, not a shared fallback sheet.
                 if canon.get("neighborhood_matrix"):
                     rel_entries.append(f"- {name}: {canon['neighborhood_matrix']}")
-                if p_mem.get("permanent_entries"):
-                    sheet += "- **Permanent Memories**: " + " | ".join(str(x)[:140] for x in p_mem["permanent_entries"][-4:]) + "\n"
-                if p_mem.get("short_term"):
-                    sheet += "- **Recent Memories**:\n"
-                    for m in p_mem["short_term"][-4:]:
-                        if isinstance(m, dict):
-                            sheet += f"  - {m.get('role', 'memory')}: {str(m.get('text', ''))[:200]}\n"
-                        else:
-                            sheet += f"  - {str(m)[:200]}\n"
-                if p_mem.get("long_term_summary"):
-                    sheet += f"- **History**: {str(p_mem['long_term_summary'])[:320]}\n"
+                # Actor memories are not copied into shared fallback sheets.
                 participant_sheets.append(sheet)
 
         print(
@@ -3214,43 +3959,127 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
             listen_nudge = "Continue the scene natively following the Game Master direction. Deepen, escalate, or twist the moment—do NOT repeat or rephrase previous dialogue."
         else:
             listen_nudge = "Begin the scene natively mid-conversation following the Game Master direction. Jump straight into vivid, grounded Third Era dialogue."
+            _said = [d['text'] for d in _PAIR_RECENT_LINES.get((str(world_id), tuple(sorted(str(x).lower() for x in npc_ids if x))), [])[-6:] if d.get('text')]
+            if _said:
+                listen_nudge += " These two have talked here before. Pick a different subject from last time and open with fresh wording. Do not quote anything from earlier scenes."
         listen_mem["short_term"].append({"role": "user", "text": listen_nudge})
 
-        configs = prompt_generator.load_customization_files()
-        env_context = _build_lean_listen_env_context(
-            world_id, active_cell, participants, player_can_be_included, recent_witnesses=recent_witnesses
-        )
-        participant_relationships = "\n".join(rel_entries) if rel_entries else None
+        # The game chooses a grounded opening; the model directs each turn as it speaks.
+        _player_line = str(request_data.get("player_utterance") or "").strip()
+        _presence_now = (perception or {}).get("presence") or ""
+        inline_enabled = len(participants) >= 2
+        cloud_scene = inline_enabled and LLM_CONFIG.get("provider") in ("openrouter", "gemini")
+        cloud_player_group = bool(cloud_scene and _player_line)
+        adaptive = inline_enabled and not _player_line and not cloud_scene
+        if adaptive:
+            request_data = {**request_data, "_inline_adaptive": True}
+        inline_key = inline_director.key(world_id, active_cell, participants)
+        inline_cast = tuple(str(p.get("name") or p.get("id") or "") for p in participants)
+        inline_story = None
+        _recent_said = [d['text'] for d in _PAIR_RECENT_LINES.get((str(world_id), tuple(sorted(str(x).lower() for x in npc_ids if x))), [])[-6:]
+                        if d.get('text')] + _world_scene_history(listen_mem, is_continue)
+        try:
+            _w_options = _world.scene_options(world_id, participants, request_data, _presence_now,
+                                              player_text=_player_line, is_continue=is_continue, place=active_cell,
+                                              quotes=_world.quotes_for(world_id, participants, active_cell))
+            grounded = next((opt["topic"] for opt in _w_options
+                             if opt.get("topic", {}).get("data", {}).get("grounded_room")), None)
+            continued = next((opt["topic"] for opt in _w_options
+                              if opt.get("topic", {}).get("data", {}).get("continue")), None)
+            # An old model-authored exchange or the feud it invented is not evidence.
+            world_state = _world.engine().world(world_id)
+            def evidenced(topic):
+                if not topic or topic.get("kind") in ("exchange", "new_story"):
+                    return False
+                if topic.get("fact") or topic.get("thread"):
+                    source = world_state.facts.get(topic.get("fact"))
+                    return source is not None and source.kind not in ("story", "thread")
+                return bool(topic.get("fact") or topic.get("data", {}).get("grounded_room") or topic.get("data", {}).get("grounded_role")
+                            or topic.get("kind") in ("player_joined", "solo", "creature", "family")
+                               and not (cloud_scene and topic.get("kind") == "family"))
+            allowed = [opt for opt in _w_options if evidenced(opt.get("topic"))]
+            if continued and continued.get("data", {}).get("grounded_room"):
+                continued = None
+            fresh = [opt for opt in allowed if not opt.get("topic", {}).get("data", {}).get("continue")]
+            observed = [opt for opt in fresh if opt.get("topic", {}).get("fact")]
+            choice = ((continued if evidenced(continued) else None)
+                      or (inline_director.choose(observed) if observed else None)
+                      or grounded or inline_director.choose(fresh))
+            pending_story = None
+            if choice is None and inline_enabled:
+                return json.dumps({"status":"skipped", "done":True, "reason":"no_grounded_topic"})
+            _world_plan = _world_listen_plan(
+                world_id, participants, request_data, perception,
+                (min(5, len(participants)) if cloud_player_group else 6) if cloud_scene else
+                ((6 if choice and choice.get("data",{}).get("grounded_role") else 12) if adaptive else (min(5, len(participants)) if _player_line else 2)),
+                _player_line, is_continue, active_cell, choice=choice, story=pending_story,
+            )
+        except Exception as _w_err:
+            _world.we.log_error("world scene plan", _w_err)
+            return json.dumps({"status": "error", "done": True, "error": f"World Engine: {_w_err}",
+                               "reason": "world_engine_failed"})
+        _w_sys, _w_user = _world_plan.whole()
+        static_scene = bool(_world_plan.topic.data.get("grounded_room") or _world_plan.topic.data.get("grounded_role"))
+        checked_cloud_scene = bool(cloud_scene and (static_scene or cloud_player_group))
+        if cloud_player_group:
+            group_cards = _open_mic_group_evidence(_world.engine().adapter, participants, active_cell, _player_line)
+            _w_sys += ("\n## Player addressing this group\n"
+                       "Answer the player first, in character and using complete thoughts. Each actor addresses the "
+                       "same question; disagreement can be an opinion, not a new event. The utterance establishes "
+                       "only what was said, not that its claims are true. Current locations, actions, what someone saw, "
+                       "permission and ownership cannot be inferred from a reference or name. When not established, "
+                       "say what you do not know instead of asserting or contradicting it. Never invent player speech.\n"
+                       + "\n".join(group_cards))
+        separate_scene = bool(static_scene or cloud_player_group or (cloud_scene and not is_continue))
+        if cloud_scene and static_scene:
+            _w_user += "\n" + _static_scene_addressee_prompt(_world_plan)
+        if separate_scene:
+            # A new premise must not inherit generated lore or old directions as evidence.
+            listen_mem["short_term"] = [{"role": "user", "text": _w_user}]
+        else:
+            if _recent_said and not is_continue:
+                _w_user = ("Earlier remarks (only what was said, never game evidence):\n"
+                           + "\n".join(_recent_said[-6:]) + "\n\n" + _w_user)
+            listen_mem["short_term"][-1] = {"role": "user", "text": _w_user}
+        if _world_plan is None:  # world-engine: the old scene sheet only when the world has no plan
+            configs = prompt_generator.load_customization_files()
+            env_context = _build_lean_listen_env_context(
+                world_id, active_cell, participants, player_can_be_included, recent_witnesses=recent_witnesses
+            )
+            participant_relationships = "\n".join(rel_entries) if rel_entries else None
 
-        search_query = f"{' '.join(npc_names)} {active_cell}"
-        db_ref_entries = (search_game_database(world_id, search_query) or [])[:4]
-        custom_lore_entries = (search_custom_lore(world_id, search_query) or [])[:3]
+            # No audience-proof metadata on raw database/custom search hits. A
+            # name match is not evidence everyone knows the record. Keep local
+            # observed context and actor-specific facts via the existing planner.
+            db_ref_entries, custom_lore_entries = [], []
 
-        dm_listen_notes = dm_director.build_listen_dm_direction(
-            world_id,
-            active_cell,
-            player_can_be_included,
-            dm_beat=dm_beat,
-            scene_action=effective_scene_action,
-            recently_detected_by=recent_witnesses,
-        )
-        if dm_listen_notes:
-            custom_sys_prompt = (f"{custom_sys_prompt}\n{dm_listen_notes}").strip() if custom_sys_prompt else dm_listen_notes
+            dm_listen_notes = dm_director.build_listen_dm_direction(
+                world_id,
+                active_cell,
+                player_can_be_included,
+                dm_beat=dm_beat,
+                scene_action=effective_scene_action,
+                recently_detected_by=recent_witnesses,
+            )
+            if dm_listen_notes:
+                custom_sys_prompt = (f"{custom_sys_prompt}\n{dm_listen_notes}").strip() if custom_sys_prompt else dm_listen_notes
 
-        sys_prompt_str = dialogue_context.build_listen_scene_prompt(
-            npc_names=npc_names,
-            participant_sheets=participant_sheets,
-            is_continue=is_continue,
-            custom_sys_prompt=custom_sys_prompt,
-            action_log=action_log if player_can_be_included else {"short_term": (action_log.get("short_term") or [])[-3:], "long_term_summary": ""},
-            quest_log={"short_term": [], "intermediate_chunks": []} if not player_can_be_included else quest_log,
-            env_context=env_context,
-            db_ref_entries=db_ref_entries,
-            custom_lore_entries=custom_lore_entries,
-            configs=configs,
-            stealth_context=stealth_context,
-            participant_relationships=participant_relationships,
-        )
+            sys_prompt_str = dialogue_context.build_listen_scene_prompt(
+                npc_names=npc_names,
+                participant_sheets=participant_sheets,
+                is_continue=is_continue,
+                custom_sys_prompt=custom_sys_prompt,
+                action_log=None,
+                quest_log=None,
+                env_context=env_context,
+                db_ref_entries=db_ref_entries,
+                custom_lore_entries=custom_lore_entries,
+                configs=configs,
+                stealth_context=stealth_context,
+                participant_relationships=participant_relationships,
+            )
+        else:
+            sys_prompt_str = _w_sys
 
         if is_radiant and background_should_wait():
             return json.dumps({"status": "skipped", "reason": "player_busy"})
@@ -3258,7 +4087,39 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
         req_id_base = str(request_data.get("request_id", ""))
         tts_on = bool(sentient_voice.VOICE_CONFIG.get("tts_enabled", False))
         streamed_out_lines = []
-        last_stream_speaker = [participants[0] if participants else {}]
+        voice_jobs = []
+        voice_cancel = threading.Event()
+        stream_sink = mw_ipc.capture_stream_sink()
+        pipeline_voice = bool(inline_enabled and tts_on and stream_sink
+                              and cloud_scene)
+        pose_key = sanitize_world_id(world_id)
+        initial_pose = _cloud_scene_cell.get(pose_key)
+
+        def _scene_stopped():
+            return ((is_radiant and background_should_wait())
+                    or (cloud_scene and initial_pose is not None
+                        and _cloud_scene_cell.get(pose_key) != initial_pose))
+
+        def _scene_lines(raw, start):
+            # Only an explicit, unique plan actor can authorize unlabelled speech.
+            # Ambiguous or off-roster explicit labels are never guessed.
+            if len(participants) < 4 or not _world_plan:
+                yield from parse_multi_speaker_lines(raw, participants)
+                return
+            index = start
+            for line in raw.splitlines():
+                if not line.strip():
+                    continue
+                expected_id = None
+                if index < len(_world_plan.moves):
+                    label = _world_plan.label(_world_plan.moves[index].speaker)
+                    matching = [p for p in participants if str(p.get("name") or p.get("id") or "").casefold() == label.casefold()
+                                or str(p.get("id") or "").casefold() == label.casefold()]
+                    if len(matching) == 1:
+                        expected_id = matching[0].get("id")
+                for item in parse_multi_speaker_lines(line, participants, unlabelled_speaker_id=expected_id):
+                    index += 1
+                    yield item
 
         def _synth_line_entry(line_item, idx):
             spk = line_item["speaker"]
@@ -3310,54 +4171,248 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
                     print(f"[AI VOICE WARNING] Line {idx} TTS failed for '{spk}': {v_err}")
             return entry
 
+        def _emit_voice_line(idx, entry):
+            mw_ipc.emit_stream_sentence(
+                idx, entry["speaker"], entry["text"], entry.get("audio_file"),
+                entry.get("audio_duration"), speaker_id=entry.get("speaker_id") or None,
+            )
+
+        def _voice_and_send(item, idx, queued_at):
+            if voice_cancel.is_set() or _scene_stopped():
+                return None
+            begin = time.perf_counter()
+            entry = _synth_line_entry(item, idx)
+            voiced = time.perf_counter()
+            if voice_cancel.is_set() or _scene_stopped():
+                return None
+            mw_ipc.set_stream_sink(stream_sink)
+            try:
+                _emit_voice_line(idx, entry)
+            finally:
+                mw_ipc.set_stream_sink(None)
+            print(f"[VOICE TIMING] line {idx+1}: queued {begin-queued_at:.2f}s, "
+                  f"voice/audio prep {voiced-begin:.2f}s, IPC {time.perf_counter()-voiced:.2f}s")
+            return entry
+
+        def _drain_voice_jobs():
+            completed = []
+            for job in voice_jobs:
+                while not voice_cancel.is_set():
+                    if _scene_stopped() and not job.done():
+                        voice_cancel.set()
+                        break
+                    try:
+                        entry = job.result(timeout=.1)
+                        if entry is not None:
+                            completed.append(entry)
+                        break
+                    except FutureTimeout:
+                        continue
+                if voice_cancel.is_set():
+                    if job.done() and not job.cancelled():
+                        entry = job.result()
+                        if entry is not None:
+                            completed.append(entry)
+                    else:
+                        job.cancel()
+            return completed
+
+        grounded_cloud_lines = []
         def _on_listen_line(raw_line: str) -> None:
+            if cloud_scene:
+                if _scene_stopped():
+                    raise StreamStopped()
+                label, separator, say = raw_line.partition(":")
+                limit_lines = grounded_cloud_lines if checked_cloud_scene else streamed_out_lines
+                if not separator or not say.strip() or len(limit_lines) >= len(_world_plan.moves):
+                    return
+                expected_speaker = (_world_plan.label(_world_plan.moves[len(limit_lines)].speaker)
+                                    if checked_cloud_scene else None)
+                canonical = _resolve_cloud_scene_label(label, inline_cast, expected_speaker)
+                if canonical is None:
+                    return
+                raw_line = canonical + ": " + say.strip()
             clean_raw = clean_utf8_to_ansi(raw_line)
             if not clean_raw:
                 return
-            roster_for_line = list(participants)
-            if last_stream_speaker[0] and last_stream_speaker[0] not in roster_for_line:
-                roster_for_line.insert(0, last_stream_speaker[0])
-            parsed = parse_multi_speaker_lines(clean_raw, roster_for_line)
+            parsed = _scene_lines(clean_raw, len(grounded_cloud_lines) if checked_cloud_scene else len(streamed_out_lines))
             for item in parsed:
                 cleaned_text = clean_dialogue_text(item["text"], item["speaker"], world_id)
+                if cleaned_text:
+                    cleaned_text = lore_check.validate(cleaned_text, item["speaker"], world_id, request_data, active_cell)
                 if not cleaned_text:
                     continue
                 item = {**item, "text": cleaned_text}
-                matched_p = participant_by_key.get(str(item.get("speaker_id") or "").lower()) or participant_by_key.get(str(item["speaker"]).lower())
-                if matched_p:
-                    last_stream_speaker[0] = matched_p
+                if checked_cloud_scene:
+                    grounded_cloud_lines.append(item)
+                    continue
                 idx = len(streamed_out_lines)
-                entry = _synth_line_entry(item, idx)
-                streamed_out_lines.append(entry)
-                mw_ipc.emit_stream_sentence(
-                    idx,
-                    entry["speaker"],
-                    entry["text"],
-                    entry.get("audio_file"),
-                    entry.get("audio_duration"),
-                    speaker_id=entry.get("speaker_id") or None,
-                )
+                if pipeline_voice:
+                    # The validated text becomes continuity immediately. Only
+                    # the ordered voice worker sends frames, and persistence
+                    # uses just the frames the worker completed.
+                    streamed_out_lines.append({"speaker": item["speaker"], "text": item["text"],
+                                               "speaker_id": item.get("speaker_id", "")})
+                    voice_jobs.append(_mwse_scene_voice.submit(_voice_and_send, item, idx,
+                                                              time.perf_counter()))
+                else:
+                    entry = _synth_line_entry(item, idx)
+                    streamed_out_lines.append(entry)
+                    _emit_voice_line(idx, entry)
 
         on_line_cb = _on_listen_line if LLM_CONFIG.get("provider") == "local" else None
         listen_started = time.perf_counter()
 
         try:
-            call_kwargs = {
-                "max_tokens": 550,
-                "should_stop": background_should_wait if is_radiant else None,
-            }
-            if on_line_cb is not None:
-                call_kwargs["on_line"] = on_line_cb
-            reply = call_gemini_api(
-                api_key,
-                model_name,
-                sys_prompt_str,
-                listen_mem["short_term"],
-                **call_kwargs,
-            )
+            if cloud_scene:
+                print(f"[LISTEN TIMING] one cloud request for {len(_world_plan.moves)} planned turns")
+                call_gemini_api(
+                    api_key, model_name, sys_prompt_str, listen_mem["short_term"],
+                    max_tokens=1000, fallback_model=None, on_line=_on_listen_line,
+                    should_stop=_scene_stopped, single_attempt=True,
+                )
+                # Validate a complete record-only scene before any voice or memory commits.
+                if checked_cloud_scene:
+                    reason = _static_scene_rejection(grounded_cloud_lines, _recent_said, len(_world_plan.moves))
+                    if not reason and static_scene:
+                        reason = _static_scene_addressee_rejection(grounded_cloud_lines, _world_plan)
+                        if reason and not _scene_stopped():
+                            # Exactly one fresh scene retry on an attested address contradiction only.
+                            # No first-attempt words reach HUD, voice, continuity or persistent memory.
+                            print(f"[RPG SCENE ADDRESS RETRY] {active_cell}: {reason}; retrying once without class vocatives.")
+                            grounded_cloud_lines.clear()
+                            corrected_mem = [{"role": "user", "text": _w_user +
+                                "\nCorrection: Write the entire scene fresh. Do not use class labels as direct forms of address. "
+                                "Use the named recipient or omit direct address; follow each turn's exact recipient."}]
+                            call_gemini_api(
+                                api_key, model_name, sys_prompt_str, corrected_mem,
+                                max_tokens=1000, fallback_model=None, on_line=_on_listen_line,
+                                should_stop=_scene_stopped, single_attempt=True,
+                            )
+                            reason = _static_scene_rejection(grounded_cloud_lines, _recent_said, len(_world_plan.moves))
+                            if not reason:
+                                reason = _static_scene_addressee_rejection(grounded_cloud_lines, _world_plan)
+                    if reason:
+                        print(f"[RPG SCENE ERROR] {active_cell}: {reason}; scene not spoken or remembered.")
+                        return json.dumps({"status":"error", "done":True, "reason":"ungrounded_scene", "error":reason})
+                    for idx, item in enumerate(grounded_cloud_lines):
+                        if _scene_stopped():
+                            raise StreamStopped()
+                        if pipeline_voice:
+                            streamed_out_lines.append(item)
+                            voice_jobs.append(_mwse_scene_voice.submit(_voice_and_send, item, idx, time.perf_counter()))
+                        else:
+                            entry = _synth_line_entry(item, idx)
+                            streamed_out_lines.append(entry)
+                            _emit_voice_line(idx, entry)
+                reply = ""
+            elif inline_enabled:
+                reply = ""
+                cue = ""
+                local_talk = bool(_world_plan.topic.data.get("grounded_room"))
+                horizon = max(4, len(inline_cast) + 1) if local_talk else len(_world_plan.moves)
+                for idx, move in enumerate(_world_plan.moves[:horizon]):
+                    if is_radiant and background_should_wait():
+                        raise StreamStopped()
+                    label = _world_plan.label(move.speaker)
+                    prior = _world_scene_history(listen_mem, is_continue) if is_continue else []
+                    sys_turn, step = _world_plan.line(idx, so_far=streamed_out_lines, history=prior)
+                    # The cue can guide intent; it cannot turn dialogue into a lasting, invented event.
+                    allow_story = False
+                    schema = inline_director.response_schema(False, adaptive)
+                    # It writes the sentence. The engine has supplied sources and a distinct actor intent.
+                    if _world_plan.topic.data.get("grounded_room"):
+                        step += "\nWrite in this actor's voice, not as a narrator. One or two sentences are enough; add a real contribution, not a recap."
+                        if _world_plan.topic.data.get("local_destination"):
+                            step += "\nNo NPC is being sent anywhere. A wish or a question is fine; do not promise to ride, leave, or dispatch anyone. Leave a possible opening for the player, not a declared quest."
+                        if idx + 1 == horizon:
+                            step += "\nClose the thought now. State a limit or a decision to leave it there, not another question or recap."
+                    if streamed_out_lines and streamed_out_lines[-1]["speaker"].casefold() == label.casefold():
+                        step += "\nYou last spoke; keep continuity and add only a necessary follow-up."
+                    may_end = adaptive and inline_director.may_close(
+                        streamed_out_lines + [{"speaker": label}], inline_cast, is_continue)
+                    accepted = False
+                    copied = False
+                    for attempt in range(2):
+                        started = time.perf_counter()
+                        packed = call_gemini_api(
+                            api_key, model_name, sys_turn,
+                            [{"role": "user", "text": inline_director.prompt(
+                                step, cue, inline_cast if allow_story else (), bool(attempt), copied,
+                                may_end=may_end, adaptive=adaptive)}],
+                            max_tokens=155 if _world_plan.topic.data.get("grounded_room") else 105, fallback_model=None,
+                            response_mime_type="application/json",
+                            response_schema=schema,
+                            should_stop=background_should_wait if is_radiant else None,
+                            ide_dialogue=True,
+                        )
+                        if is_radiant and background_should_wait():
+                            raise StreamStopped()
+                        try:
+                            say, next_cue, proposal, end = inline_director.parse(packed or "", adaptive)
+                            prefix, separator, spoken = say.partition(":")
+                            if separator and prefix.strip().casefold() in {n.casefold() for n in inline_cast}:
+                                if prefix.strip().casefold() != label.casefold():
+                                    raise ValueError("reply named the wrong actor")
+                                say = spoken.strip()
+                            copied = inline_director.copied_dialogue(say, streamed_out_lines) or (
+                                local_talk and _local_talk_echo(say, streamed_out_lines))
+                            if (_world_plan.topic.data.get("local_destination")
+                                    and _LOCAL_TRAVEL_PROMISE.search(say.replace("\u2019", "'"))
+                                    and not re.search(r"\b(?:if|unless|would|wish)\b", say, re.I)):
+                                raise ValueError("unbacked promise to travel or dispatch someone")
+                            if not say or copied:
+                                raise ValueError("empty speech or copied earlier dialogue")
+                            _on_listen_line(f"{label}: {say}")
+                            if len(streamed_out_lines) != idx + 1:
+                                raise ValueError("dialogue validation rejected the line")
+                        except (TypeError, ValueError) as exc:
+                            print(f"[LISTEN TIMING] directed line {idx+1} rejected: {exc}")
+                            if manual_line is not None:
+                                break
+                            continue
+                        cue = next_cue
+                        if allow_story:
+                            inline_story = inline_director.validate_story(
+                                proposal, inline_cast, _w_options, dm_director._DM_BIG_EVENT)
+                        accepted = True
+                        stage = "accepted text for" if pipeline_voice else "sent"
+                        print(f"[LISTEN TIMING] {stage} inline-directed line {idx+1} in {time.perf_counter()-started:.2f}s")
+                        break
+                    if not accepted:
+                        print(f"[LISTEN TIMING] stopped scene after two rejected replies for line {idx+1}")
+                        break
+                    if may_end and end and not say.rstrip().endswith("?") and inline_director.may_close(
+                            streamed_out_lines, inline_cast, is_continue):
+                        print(f"[LISTEN TIMING] director closed naturally after {len(streamed_out_lines)} spoken turns")
+                        break
+            else:
+                call_kwargs = {
+                    "max_tokens": 1000,  # longer speeches (user 2026-12-15)
+                    "should_stop": background_should_wait if is_radiant else None,
+                    "ide_dialogue": True,
+                }
+                if on_line_cb is not None:
+                    call_kwargs["on_line"] = on_line_cb
+                reply = call_gemini_api(
+                    api_key,
+                    model_name,
+                    sys_prompt_str,
+                    listen_mem["short_term"],
+                    **call_kwargs,
+                )
         except StreamStopped:
+            voice_cancel.set()
             print("[AI CORE RADIANT] Yielded to player conversation.")
-            return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
+            if not streamed_out_lines:
+                return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
+            reply = ""
+        except BaseException:
+            voice_cancel.set()
+            raise
+        finally:
+            if pipeline_voice:
+                streamed_out_lines[:] = _drain_voice_jobs()
 
         listen_elapsed = time.perf_counter() - listen_started
         reply = clean_utf8_to_ansi(reply)
@@ -3367,24 +4422,32 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
         elif not reply:
             if is_radiant:
                 return json.dumps({"status": "skipped", "reason": "empty_reply"})
-            reply = "*(The voices fade into whispers. You hear nothing.)*"
-            out_lines = [{"speaker": (npc_names[0] if npc_names else "Resident"), "speaker_id": (npc_ids[0] if npc_ids else ""), "text": reply}]
+            print(f"[AI CORE LISTEN ERROR] The model returned no dialogue for {', '.join(str(n) for n in npc_names) or 'the group'} "
+                  f"after {listen_elapsed:.1f} s; nothing was said or remembered.")
+            return json.dumps({"status": "error", "done": True, "reason": "empty_reply",
+                               "error": "The model returned no dialogue for this conversation."})
         else:
-            raw_lines = parse_multi_speaker_lines(reply, participants)
+            raw_lines = list(_scene_lines(reply, 0))
             lines = []
             for item in raw_lines:
                 cleaned_line = clean_dialogue_text(item["text"], item["speaker"], world_id)
                 if cleaned_line:
+                    cleaned_line = lore_check.validate(cleaned_line, item["speaker"], world_id, request_data, active_cell)
+                if cleaned_line:
                     lines.append({**item, "text": cleaned_line})
             if not lines:
-                fallback_speaker = (npc_names[0] if npc_names else None) or "Resident"
-                fallback_id = npc_ids[0] if npc_ids else ""
-                fallback_text = clean_dialogue_text(reply, fallback_speaker, world_id)
-                lines = [{"speaker": fallback_speaker, "speaker_id": fallback_id, "text": fallback_text or reply}]
+                print(f"[AI CORE LISTEN ERROR] Every line the model wrote was rejected by the line cleaner "
+                      f"({len(raw_lines)} parsed); nothing was said or remembered. The reply was: {reply[:300]!r}")
+                if is_radiant:
+                    return json.dumps({"status": "skipped", "reason": "no_usable_lines"})
+                return json.dumps({"status": "error", "done": True, "reason": "no_usable_lines",
+                                   "error": "Every line the model wrote for this conversation was rejected."})
             reply = "\n".join(f"{item['speaker']}: {item['text']}" for item in lines)
             out_lines = [_synth_line_entry(line_item, idx) for idx, line_item in enumerate(lines)]
 
         listen_mem["short_term"].append({"role": "model", "text": reply})
+        if _world_plan is not None:  # world-engine: what was said changes the world
+            _world_call("world consequences", _world_plan.delivered, out_lines)
         if len(listen_mem["short_term"]) > 12:
             listen_mem["short_term"] = listen_mem["short_term"][-12:]
         save_memory(world_id, "Listen_Session", listen_mem)
@@ -3436,15 +4499,24 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
             p_name_env, _, _, _, _ = load_player_status_from_env_json(world_id)
         except Exception:
             p_name_env = "You"
-        save_player_dialogue_memory(world_id, p_name_env, "user", f"[Eavesdropped on {', '.join(part_names)} in {active_cell}]:\n{reply}",
+        memory_event = (f"Spoke with {', '.join(part_names)}" if _player_line
+                        else f"Eavesdropped on {', '.join(part_names)}")
+        save_player_dialogue_memory(world_id, p_name_env, "user", f"[{memory_event} in {active_cell}]:\n{reply}",
                                     api_key=api_key, model_name=model_name)
 
         feed_heading = (
             f"Nearby ({' & '.join(part_names)}) [{listen_elapsed:.1f}s]:"
             if is_radiant
-            else f"Overheard {' and '.join(part_names)} [{listen_elapsed:.1f}s]:"
+            else (f"Speaking with {' & '.join(part_names)} [{listen_elapsed:.1f}s]:"
+                  if _player_line else f"Overheard {' and '.join(part_names)} [{listen_elapsed:.1f}s]:")
         )
         console.feed(feed_heading, "quiet")
+        try:
+            _rk = (str(world_id), tuple(sorted(str(x).lower() for x in npc_ids if x)))
+            if len(_rk[1]) >= 2:
+                _PAIR_RECENT_LINES[_rk] = (_PAIR_RECENT_LINES.get(_rk, []) + [{"text": f"{li['speaker']}: {li['text']}"} for li in out_lines])[-24:]
+        except Exception as pair_err:
+            print(f"[AI CORE ERROR] Pair line memory not stored: {pair_err}")
         for line_item in out_lines:
             console.feed(f"  {line_item['speaker']}: {line_item['text']}", "npc")
 
@@ -3474,6 +4546,99 @@ def handle_listen_to_conversation(api_key, model_name, world_id, request_data, *
     finally:
         if acquired_radiant:
             _radiant_lock.release()
+
+
+def _split_self_interlude_reply(text):
+    """Split complete replies on explicit numbering or the original line boundaries."""
+    text = text.strip()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    markers = list(re.finditer(r"(?<!\S)([0-9]+)[.)][ \t]+", text))
+    if not markers or markers[0].start() != 0:
+        return lines, "lines"
+    numbers = [int(mark.group(1)) for mark in markers]
+    if numbers != list(range(1, len(numbers) + 1)):
+        return [], "invalid numbering"
+    pieces = [
+        text[mark.end():markers[i + 1].start() if i + 1 < len(markers) else len(text)].strip()
+        for i, mark in enumerate(markers)
+    ]
+    return pieces, "numbered"
+
+
+def _render_self_interlude(beats, *, voice_enabled, should_stop, synthesize, duration_seconds):
+    """Build a complete ordered payload, never a short or joined version of an interlude."""
+    if len(beats) != 3:
+        raise ValueError(f"expected 3 interlude replies, got {len(beats)}")
+    lines = []
+    for index, text in enumerate(beats, start=1):
+        if should_stop():
+            raise StreamStopped()
+        line = {"text": text}
+        if voice_enabled:
+            path = synthesize(text, index)
+            duration = duration_seconds(path) if path else None
+            if not path or not duration or duration <= 0:
+                raise RuntimeError(f"interlude voice {index}/3 was not generated with a usable duration")
+            line.update(audio_file=path, audio_duration=duration)
+        lines.append(line)
+    if should_stop():
+        raise StreamStopped()
+    return lines
+
+
+def _local_interlude_request(plan, display_name, npc_race, npc_class, active_cell, index, previous):
+    # Keep actual scoped grounding; do not pass verbatim style quotes or a three-line instruction
+    # to a single-line model call. This also avoids Qwen echoing an entire preceding paragraph.
+    fact_prefix = f"- {display_name} speaks about:"
+    facts = [line[len(fact_prefix):].strip() for line in plan.system.splitlines()
+             if line.startswith(fact_prefix) and len(line.split()) <= 180]
+    system = (f"You are {display_name}, {npc_race}, {npc_class}, in {active_cell}. "
+              "Speak one natural private thought in Morrowind's voice. Nobody is addressed. "
+              "Express an opinion grounded in verified work or facts, never claim an unobserved "
+              "patient, illness, possession, assignment, past incident, or current activity. "
+              "Do not address a listener, use second-person pronouns, recite lore, or use metaphors. "
+              "Return JSON with say: exactly one complete sentence, 5 to 20 words.")
+    if facts:
+        system += " Verified role and permitted facts: " + " ".join(facts)
+    directions = ("Name one practical standard you value in your trade or role.",
+                  "State a separate practical difficulty in that trade or role, not a standard.",
+                  "State a specific mistake you refuse to make in that trade or role.")
+    unused = {"would", "should", "never", "about", "there", "their", "think", "still", "could", "always", "which"}
+    prior_words = sorted({w.casefold() for text in previous for w in re.findall(r"[A-Za-z]{5,}", text)
+                          if w.casefold() not in unused})
+    user = directions[index-1] + " Avoid words and concepts already used: " + (", ".join(prior_words) or "none") + "."
+    return system, user
+
+
+def _private_bark_intent_rejection(text):
+    """An automatic private thought is speech, never a newly assigned or promised game action."""
+    low = str(text or "").casefold()
+    if re.search(r"\b(?:you|your|yours|yourself)\b",low):
+        return "private bark addressed a listener"
+    if re.search(r"\b(?:i|we)\s+(?:will|shall|am going to|are going to|intend to|plan to)\b",low):
+        return "private bark invented a future action or promise"
+    if re.search(r"\b(?:i|we)\s+must\s+(?:bring|take|leave|give|fetch|deliver|repair|pay|carry|move|visit|dispatch|unlock)\b",low):
+        return "private bark invented an assignment"
+    return ""
+
+
+def _local_interlude_text(raw, previous):
+    try:
+        obj = json.loads(raw or "")
+    except (ValueError, TypeError):
+        raise ValueError("not valid single-line JSON")
+    if not isinstance(obj, dict) or set(obj) != {"say"} or not isinstance(obj["say"], str):
+        raise ValueError("missing single say field")
+    text = obj["say"].strip()
+    if (not 5 <= len(text.split()) <= 20 or "\n" in text or "\r" in text or
+            not text or text[-1] not in ".!?" or len(re.findall(r"[.!?](?:\s|$)", text)) != 1):
+        raise ValueError("not one complete short sentence")
+    reason = _private_bark_intent_rejection(text)
+    if reason:
+        raise ValueError(reason)
+    if text.casefold() in {x.casefold() for x in previous} or _local_talk_echo(text, [{"text":x} for x in previous]):
+        raise ValueError("repeats previous beat")
+    return text
 
 
 def handle_ambient_bark(api_key, model_name, world_id, request_data):
@@ -3637,7 +4802,8 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
         distance_to_player = request_data.get("distance_to_player")
         los_to_player = request_data.get("los_to_player")
         detected_player = request_data.get("detected_player")
-        bark_mode = request_data.get("bark_mode")
+        interlude = request_data.get("self_interlude") is True
+        bark_mode = "self" if interlude else request_data.get("bark_mode")
 
         if distance_to_player is None and matched_ent is not None:
             distance_to_player = matched_ent.get("distance")
@@ -3840,7 +5006,68 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
             "and NO multi-part questions inviting a full interview."
         )
         sys_prompt = "\n".join(ctx_lines)
+        sys_prompt += f"\nYou are {display_name}. Never say your own name out loud."
 
+        if interlude:
+            try:
+                plan = _world_bark_plan(world_id, display_name, raw_npc_id, target_data, request_data,
+                                        True, active_cell, is_creature_bark, lines=3)
+            except Exception as exc:
+                _world.we.log_error("world self-interlude", exc)
+                return json.dumps({"status": "error", "reason": "world_engine_failed"})
+            sys_prompt = plan.system + (
+                "\nFor this private aside write all three distinct replies in this one answer. "
+                "Begin each reply with its number: 1), 2), 3). End every reply with punctuation."
+            )
+            user_prompt = plan.user + (
+                "\nThis is an RPG character's private three-beat aside. Write three numbered replies, "
+                "each one complete short sentence, all by the same NPC to themself. "
+                "1) A concrete professional preference. 2) A different practical reason. "
+                "3) Another distinct consideration, not an intention or promise. "
+                "No greetings, filler, name labels, imagined listeners, stage directions, player references, "
+                "invented current events, possessions, or future actions."
+            )
+            private_evidence = []
+            if not is_creature_bark:
+                private_evidence = _actor_public_evidence(_world.engine().adapter, raw_npc_id, display_name, limit=1)
+                sys_prompt = (f"You are {display_name}, {npc_race}, recorded class {npc_class}, currently in {active_cell}. "
+                              "Speak three short, distinct private opinions, no listener. A class describes general competencies, not a current duty. "
+                              "Do not claim a past incident, present possession, private relationship, job order, future action, promise or unseen actor. "
+                              "Use ordinary words in Morrowind's voice, not sermons or metaphors. Output exactly three numbered complete sentences, 1), 2), 3).")
+                if private_evidence:
+                    sys_prompt += "\n" + "\n".join(private_evidence)
+                user_prompt = ("Give one personal preference, a different practical reason, then another distinct professional consideration. "
+                               "Do not say what you intend to do, what you have done, or what anyone else has done.")
+        elif not social_beat:  # the AI DM directs passing remarks; the world supplies the truth
+            _bark_presence = "hidden" if effective_mode == "self" else "near"
+            _bark_speaker = _world_bark_speaker(display_name, raw_npc_id, target_data, is_creature_bark)
+            try:
+                _w_bark_opts = _world.bark_options(world_id, _bark_speaker, request_data, _bark_presence, place=active_cell)
+            except Exception as _w_err:
+                _world.we.log_error("world bark options", _w_err)
+                return json.dumps({"status": "error", "error": f"World Engine: {_w_err}", "reason": "world_engine_failed"})
+            try:
+                _dm_remark = dm_director.direct_remark(
+                    world_id, {**_bark_speaker, "id": raw_npc_id, "class": npc_class, "faction": npc_faction},
+                    _w_bark_opts,
+                    llm_call=lambda dm_sys, dm_prompt: call_gemini_single_prompt(
+                        api_key, model_name, dm_prompt, max_tokens=160, system_instruction=dm_sys,
+                        response_mime_type="application/json", should_stop=background_should_wait),
+                    active_cell=active_cell, weather=_world.we.scene_weather(weather, request_data.get("_scene_interior")), game_time=game_time, presence=_bark_presence,
+                    dm_cue=dm_cue,
+                    canon_lookup=lambda aid, aname: prompt_generator.get_canonical_npc_lore(str(aid or "").split("#", 1)[0], aname))
+            except StreamStopped:
+                return json.dumps({"status": "skipped", "reason": "player_busy"})
+            if _dm_remark.get("error"):
+                return json.dumps({"status": "error", "error": f"AI DM: {_dm_remark['error']}", "reason": "dm_director_failed"})
+            try:
+                _w_bark = _world_bark_plan(world_id, display_name, raw_npc_id, target_data, request_data,
+                                           effective_mode == "self", active_cell, is_creature_bark,
+                                           choice=_dm_remark["choice"], angle=_dm_remark["angle"])
+            except Exception as _w_err:
+                _world.we.log_error("world bark plan", _w_err)
+                return json.dumps({"status": "error", "error": f"World Engine: {_w_err}", "reason": "world_engine_failed"})
+            sys_prompt, user_prompt = _w_bark.system, _w_bark.user
         def _bark_should_stop():
             if force_immediate:
                 with active_interactive_lock:
@@ -3850,19 +5077,100 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
         if _bark_should_stop():
             return json.dumps({"status": "skipped", "reason": "player_busy"})
 
-        try:
-            reply = social_beat[1] if social_beat else call_gemini_api(
-                api_key,
-                model_name,
-                sys_prompt,
-                [{"role": "user", "text": user_prompt}],
-                max_tokens=64,
-                should_stop=_bark_should_stop,
-            )
-        except StreamStopped:
-            print(f"[AI CORE BARK] Yielded to player conversation ({display_name}).")
-            return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
+        local_interlude_rows = None
+        bark_streamed = False
+        if interlude and LLM_CONFIG.get("provider") == "local":
+            local_interlude_rows = []
+            local_beats = []
+            bark_req_id = str(request_data.get("request_id") or f"bark_{int(time.time()*1000)}")
+            voice_on = bool(sentient_voice.VOICE_CONFIG.get("tts_enabled",False)) and bool(request_data.get("voice_enabled",True))
+            # OpenMW's ambient receiver consumes a final three-line packet. MWSE can deliver each
+            # through its established sentence channel without waiting for the other replies.
+            bark_streamed = (mw_ipc.capture_stream_sink() is not None and
+                             getattr(_GROUNDING_SELECTION,"runtime","") == "mwse")
+            schema = {"type":"object", "properties":{"say":{"type":"string"}},
+                      "required":["say"], "additionalProperties":False}
+            try:
+                for index in range(1,4):
+                    if _bark_should_stop():raise StreamStopped()
+                    step_system, step = _local_interlude_request(plan, display_name, npc_race, npc_class,
+                                                               active_cell, index, local_beats)
+                    if private_evidence:
+                        step_system += "\n" + "\n".join(private_evidence)[:580]
+                    reason = ""
+                    for attempt in range(2):
+                        task=step + ("\nRejected: "+reason+". Give one different short private opinion." if reason else "")
+                        raw=call_gemini_api(api_key,model_name,step_system,[{"role":"user","text":task}],
+                            max_tokens=70, response_mime_type="application/json", response_schema=schema,
+                            should_stop=_bark_should_stop,fallback_model=None,single_attempt=True,ide_dialogue=True)
+                        if not raw:
+                            return json.dumps({"status":"error","reason":"empty_interlude_reply","bark_streamed":bark_streamed})
+                        try:
+                            clean=_local_interlude_text(raw,local_beats)
+                            checked=lore_check.validate(clean,display_name,world_id,request_data,active_cell)
+                            if not checked or checked != clean:
+                                raise ValueError("lore validation changed or rejected the line")
+                            break
+                        except ValueError as exc:
+                            reason=str(exc)
+                            if attempt:
+                                print(f"[AI CORE BARK ERROR] {display_name}: invalid local beat {index}/3: {exc}")
+                                return json.dumps({"status":"error","reason":"invalid_interlude_reply","bark_streamed":bark_streamed})
+                    row={"text":clean}
+                    if voice_on:
+                        path=sentient_voice.generate_npc_speech(clean,race=npc_race,
+                            gender="creature" if is_creature_bark else npc_gender,npc_name=display_name,
+                            creature_key=raw_npc_id.split("#",1)[0] if is_creature_bark else None,
+                            creature_type=npc_creature_type or None if is_creature_bark else None,
+                            req_id=f"{bark_req_id}_reply_{index}")
+                        duration=sentient_voice.get_audio_duration_seconds(path) if path else None
+                        if not path or not duration or duration<=0:
+                            return json.dumps({"status":"error","reason":"interlude_voice_failed","bark_streamed":bark_streamed})
+                        row.update(audio_file=path,audio_duration=duration)
+                    if _bark_should_stop():raise StreamStopped()
+                    local_beats.append(clean);local_interlude_rows.append(row)
+                    if bark_streamed:
+                        mw_ipc.emit_stream_sentence(index-1,display_name,clean,row.get("audio_file"),
+                            row.get("audio_duration"),speaker_id=npc_id,bark=True)
+                reply="\n".join(local_beats)
+                print(f"[INTERLUDE LOCAL] {display_name}: 3 separate model requests")
+            except StreamStopped:
+                return json.dumps({"status":"skipped","reason":"yielded_to_player"})
+        else:
+            try:
+                reply = social_beat[1] if social_beat else call_gemini_api(
+                    api_key,
+                    model_name,
+                    sys_prompt,
+                    [{"role": "user", "text": user_prompt}],
+                    max_tokens=340 if interlude else 64,
+                    should_stop=_bark_should_stop,
+                    single_attempt=interlude and LLM_CONFIG.get("provider") in ("openrouter", "gemini"),
+                    fallback_model=None if interlude else LLM_CONFIG.get("fallback_model"),
+                    ide_dialogue=interlude,
+                )
+            except StreamStopped:
+                print(f"[AI CORE BARK] Yielded to player conversation ({display_name}).")
+                return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
 
+        if interlude and local_interlude_rows is None and reply:
+            for attempt in range(2):
+                proposed, _format = _split_self_interlude_reply(clean_utf8_to_ansi(reply))
+                reason = ("expected three numbered complete private replies" if len(proposed) != 3 else
+                          next((r for line in proposed if (r := _private_bark_intent_rejection(line))), ""))
+                if not reason:
+                    break
+                if attempt:
+                    print(f"[AI CORE BARK ERROR] {display_name}: {reason}")
+                    return json.dumps({"status":"error","reason":"invalid_interlude_reply"})
+                try:
+                    reply=call_gemini_api(api_key,model_name,sys_prompt,
+                          [{"role":"user","text":user_prompt+"\nRejected: "+reason+". Regenerate all three as personal opinions only."}],
+                          max_tokens=340,should_stop=_bark_should_stop,fallback_model=None,single_attempt=True,ide_dialogue=True)
+                except StreamStopped:
+                    return json.dumps({"status":"skipped","reason":"yielded_to_player"})
+                if not reply:
+                    return json.dumps({"status":"skipped","reason":"empty_reply"})
         reply = clean_utf8_to_ansi(reply)
         if not reply:
             return json.dumps({"status": "skipped", "reason": "empty_reply"})
@@ -3874,22 +5182,41 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
         clean_text = re.sub(r'\*[^*]+\*', '', clean_text)
         clean_text = re.sub(r'\([^)]+\)', '', clean_text)
 
-        non_empty_lines = [ln.strip() for ln in clean_text.splitlines() if ln.strip()]
-        clean_text = non_empty_lines[0] if non_empty_lines else ""
-        clean_text = clean_dialogue_text(clean_text, display_name, world_id)
-        clean_text = strip_memory_markdown(clean_text)
-        clean_text = clean_text.strip().strip('"').strip()
-        if len(clean_text) >= 2 and clean_text[0] == "'" and clean_text[-1] == "'":
-            clean_text = clean_text[1:-1].strip()
+        if interlude:
+            candidate_lines, reply_format = _split_self_interlude_reply(clean_text)
+            if len(candidate_lines) != 3:
+                print(f"[AI CORE BARK ERROR] {display_name}: expected 3 interlude replies, "
+                      f"got {len(candidate_lines)} (format: {reply_format}).")
+                return json.dumps({"status": "error", "reason": "invalid_interlude_count"})
+            beats = []
+            for line in candidate_lines:
+                line = clean_dialogue_text(line, display_name, world_id)
+                line = strip_memory_markdown(_drop_own_name(line, display_name)).strip().strip('"')
+                line = lore_check.validate(line, display_name, world_id, request_data, active_cell) if line else ""
+                if not line or len(line.split()) < 5 or line[-1] not in ".!?" or line.casefold() in {x.casefold() for x in beats}:
+                    print(f"[AI CORE BARK ERROR] {display_name}: incomplete or duplicate interlude reply {len(beats) + 1}.")
+                    return json.dumps({"status": "error", "reason": "invalid_interlude_reply"})
+                beats.append(line)
+            clean_text = " ".join(beats)
+        else:
+            clean_text = next((ln.strip() for ln in clean_text.splitlines() if ln.strip()), "")
+            clean_text = clean_dialogue_text(clean_text, display_name, world_id)
+            clean_text = _drop_own_name(clean_text, display_name)
+            clean_text = strip_memory_markdown(clean_text)
+            if clean_text:
+                clean_text = lore_check.validate(clean_text, display_name, world_id, request_data, active_cell)
+            clean_text = clean_text.strip().strip('"').strip()
+            if len(clean_text) >= 2 and clean_text[0] == "'" and clean_text[-1] == "'":
+                clean_text = clean_text[1:-1].strip()
 
-        if clean_text:
-            for m_end in re.finditer(r'[.!?]+(?:\s+|$)', clean_text):
-                if m_end.end() >= 8:
-                    clean_text = clean_text[:m_end.end()].strip()
-                    break
-            if len(clean_text) > 160:
-                clipped = clean_text[:157].rsplit(" ", 1)[0].rstrip(" ,;:-")
-                clean_text = (clipped or clean_text[:157]).rstrip() + "..."
+            if clean_text:
+                for m_end in re.finditer(r'[.!?]+(?:\s+|$)', clean_text):
+                    if m_end.end() >= 8:
+                        clean_text = clean_text[:m_end.end()].strip()
+                        break
+                if len(clean_text) > 160:
+                    clipped = clean_text[:157].rsplit(" ", 1)[0].rstrip(" ,;:-")
+                    clean_text = (clipped or clean_text[:157]).rstrip() + "..."
 
         if not clean_text:
             return json.dumps({"status": "skipped", "reason": "empty_reply"})
@@ -3901,7 +5228,33 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
         audio_vfs = None
         audio_duration = None
         voice_is_enabled = bool(sentient_voice.VOICE_CONFIG.get("tts_enabled", False)) and bool(request_data.get("voice_enabled", True))
-        if voice_is_enabled:
+        interlude_lines = local_interlude_rows
+        if interlude and local_interlude_rows is None:
+            bark_req_id = str(request_data.get("request_id") or f"bark_{int(time.time() * 1000)}")
+
+            def synthesize_interlude_reply(text, index):
+                return sentient_voice.generate_npc_speech(
+                    text,
+                    race=npc_race,
+                    gender=("creature" if is_creature_bark else npc_gender),
+                    npc_name=display_name,
+                    creature_key=(raw_npc_id.split("#", 1)[0] if is_creature_bark else None),
+                    creature_type=(npc_creature_type or None) if is_creature_bark else None,
+                    req_id=f"{bark_req_id}_reply_{index}",
+                )
+
+            try:
+                interlude_lines = _render_self_interlude(
+                    beats, voice_enabled=voice_is_enabled, should_stop=_bark_should_stop,
+                    synthesize=synthesize_interlude_reply,
+                    duration_seconds=sentient_voice.get_audio_duration_seconds,
+                )
+            except StreamStopped:
+                return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
+            except Exception as exc:
+                print(f"[AI CORE BARK ERROR] {display_name}: {exc}")
+                return json.dumps({"status": "error", "reason": "interlude_voice_failed"})
+        elif not interlude and voice_is_enabled:
             try:
                 bark_req_id = str(request_data.get("request_id") or f"bark_{int(time.time() * 1000)}")
                 audio_vfs = sentient_voice.generate_npc_speech(
@@ -3920,6 +5273,8 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
             except Exception as v_err:
                 print(f"[AI VOICE WARNING] Ambient bark TTS failed for '{display_name}': {v_err}")
 
+        if interlude and _bark_should_stop():
+            return json.dumps({"status": "skipped", "reason": "yielded_to_player"})
         # Lightweight memory note (capped, deduplicated; no LLM compression or DM pulse)
         try:
             note_text = f"[Ambient remark in {active_cell}]: {clean_text}"
@@ -3939,23 +5294,32 @@ def handle_ambient_bark(api_key, model_name, world_id, request_data):
         if social_beat:
             _npc_mind.safe(mind.delivered_bark, social_id, social_beat[0])
         print(f"[AI CORE BARK] ({effective_mode}) {display_name} in {active_cell}: {clean_text}")
-        console.feed(f"{display_name}: {clean_text}", "npc", log=False)
+        if interlude_lines is not None:
+            for line in interlude_lines:
+                console.feed(f"{display_name}: {line['text']}", "npc", log=False)
+        else:
+            console.feed(f"{display_name}: {clean_text}", "npc", log=False)
 
         res_dict = {
             "done": True,
             "status": "ok",
             "bark": True,
             "bark_mode": effective_mode,
+            "self_interlude": interlude,
             "speaker": display_name,
             "speaker_id": npc_id,
             "display_name": display_name,
             "reply": clean_text,
             "subtitle": {"speaker": display_name, "text": clean_text},
         }
-        if audio_vfs:
-            res_dict["audio_file"] = audio_vfs
-        if audio_duration:
-            res_dict["audio_duration"] = audio_duration
+        if interlude_lines is not None:
+            res_dict["bark_lines"] = interlude_lines
+            res_dict["bark_streamed"] = bark_streamed
+        else:
+            if audio_vfs:
+                res_dict["audio_file"] = audio_vfs
+            if audio_duration:
+                res_dict["audio_duration"] = audio_duration
         return json.dumps(res_dict, ensure_ascii=False)
     finally:
         _radiant_lock.release()
@@ -3994,11 +5358,16 @@ def _player_speak_listeners(nearby_entities, request_data):
                     c_class = ent.get("class") or c_stats.get("class") or ""
                     nearby_candidates.append({
                         "id": ent_id,
+                        "raw_id": str(ent.get("raw_id") or ent.get("record_id") or ""),
+                        "instance_id": str(ent.get("instance_id") or ""),
                         "name": c_name,
                         "distance": dist,
                         "race": c_race,
                         "gender": c_gender,
                         "class": c_class,
+                        "age": ent.get("age") if ent.get("age") is not None else c_stats.get("age"),
+                        "child": bool(ent.get("child") or ent.get("is_child") or c_stats.get("child")),
+                        "minor": bool(ent.get("minor") or c_stats.get("minor")),
                         "entity_type": ent_type or "NPC",
                         "creature_type": str(ent.get("creature_type") or c_stats.get("creature_type") or ""),
                     })
@@ -4017,7 +5386,8 @@ def _player_speak_listeners(nearby_entities, request_data):
     # The player's current conversation partner hears them first.
     partner_id = str(request_data.get("partner_id") or "").strip().lower()
     if partner_id:
-        nearby_candidates.sort(key=lambda x: 0 if str(x.get("id") or "").lower() == partner_id else 1)
+        nearby_candidates.sort(key=lambda x: 0 if partner_id in {str(x.get("id") or "").lower(),
+                                                                  str(x.get("instance_id") or "").lower()} else 1)
     return nearby_candidates
 
 
@@ -4027,9 +5397,8 @@ _voice_status_lock = threading.Lock()
 
 
 def _voice_status_path():
-    default = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Data Files", "scripts", "sentient_morrowind",
-                           "voice_status.json")
-    return mw_ipc.openmw_runtime_path("voice_status.json", default)
+    return os.path.join(os.environ["SENTIENT_GAME_ROOT"], "Data Files", "scripts", "sentient_morrowind",
+                        "voice_status.json")
 
 
 def _publish_voice_status(state, message=""):
@@ -4107,6 +5476,413 @@ def _announce_voice_ready(timeout_s=240.0):
     _publish_voice_status("error", "NPC voices did not start. See tools\\voice-clone\\clone_server.log.")
 
 
+
+def _pose_actor_flags(world_id):
+    """{id: actor} from the live pose feed, which carries the game's own creature flag for every actor."""
+    out = {}
+    try:
+        paths = []
+        try:
+            paths.append(os.path.join(os.path.dirname(get_world_dir(world_id)), ".live_pose.json"))
+        except Exception as dir_err:
+            print(f"[AI CORE ERROR] Creature flags: no world folder for {world_id}: {dir_err}")
+        if "_LIVE_MAP_DATA" in globals():
+            paths.append(os.path.join(str(globals()["_LIVE_MAP_DATA"]), "worlds", ".live_pose.json"))
+        for pth in paths:
+            if os.path.isfile(pth):
+                with open(pth, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                for a in (data.get("actors") or []) if isinstance(data, dict) else []:
+                    if isinstance(a, dict) and a.get("id"):
+                        out[str(a["id"]).lower().replace("0x", "").lstrip("0") or "0"] = a
+                break
+    except Exception as pose_err:
+        print(f"[AI CORE ERROR] Creature flags: could not read the pose feed: {pose_err}")
+    return out
+
+
+def _tag_pose_creatures(world_id, entities):
+    """The plugin may send a skeever as a plain NPC; the pose feed knows it is a creature. Mark it so it gets a
+    creature's personality and voice (creatures still talk), not a 'Nord citizen' one."""
+    flags = _pose_actor_flags(world_id)
+    if not flags:
+        return
+    for ent in entities or []:
+        if not isinstance(ent, dict):
+            continue
+        for k in ("refId", "instance_id", "id", "formId"):
+            key = str(ent.get(k) or "").lower().replace("0x", "").lstrip("0")
+            a = flags.get(key) if key else None
+            if a is not None:
+                if a.get("creature"):
+                    ent["type"] = "Creature"
+                    ent["entityType"] = "creature"
+                    if not ent.get("race"):
+                        ent["race"] = str(ent.get("name") or "creature").split(" (")[0]
+                break
+
+
+def _drop_own_name(line, speaker):
+    """'Keep your wits about you, Brenuin...' said BY Brenuin: drop the speaker's own name used as an address."""
+    first = re.split(r"[\s(]", str(speaker or "").strip(), maxsplit=1)[0]
+    if len(first) < 3 or not line:
+        return line
+    n = re.escape(first)
+    out = re.sub(rf",\s*{n}\b\s*(?=[.!?…]|$)", "", line)
+    out = re.sub(rf"^{n}\s*,\s*", "", out)
+    out = re.sub(rf",\s*{n}\s*,", ",", out)
+    if out != line:
+        print(f"[AI CORE BARK] {speaker} said their own name to nobody; removed it: {line!r}")
+    return out.strip() or line
+
+_AUTO_TALK_ROLES = ("P", "A", "B", "P", "A", "B")
+
+
+def _auto_talk_cast(candidates):
+    cast = []
+    seen = set()
+    for npc in candidates:
+        key = str(npc.get("id") or "").casefold().strip()
+        if not key or key in seen or not str(npc.get("name") or "").strip():
+            continue
+        seen.add(key)
+        cast.append(npc)
+        if len(cast) == 2:
+            break
+    return cast
+
+
+def _parse_auto_talk_six(raw):
+    lines = [line.strip() for line in str(raw or "").splitlines() if line.strip()]
+    if len(lines) != len(_AUTO_TALK_ROLES):
+        raise ValueError(f"Auto Talk expected six lines, received {len(lines)}.")
+    result = []
+    for expected, line in zip(_AUTO_TALK_ROLES, lines):
+        label, sep, spoken = line.partition(":")
+        text = spoken.strip()
+        if label.strip() != expected or not sep or not text or "[" in text or "]" in text:
+            raise ValueError(f"Auto Talk required speaker {expected} on line {len(result)+1}.")
+        result.append((expected, text))
+    return result
+
+
+def _parse_auto_talk_structured(raw):
+    """Only exact six-key JSON can enter the existing spoken-line validator."""
+    keys = ("P1", "A1", "B1", "P2", "A2", "B2")
+    def unique(pairs):
+        out = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError("duplicate Auto Talk role key")
+            out[key] = value
+        return out
+    try:
+        data = json.loads(str(raw or ""), object_pairs_hook=unique)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid structured Auto Talk batch") from exc
+    if not isinstance(data, dict) or set(data) != set(keys):
+        raise ValueError("expected exactly six structured Auto Talk role keys")
+    if any(not isinstance(data[k], str) or "\n" in data[k] or "\r" in data[k] for k in keys):
+        raise ValueError("each Auto Talk role must contain a single spoken line")
+    return _parse_auto_talk_six("\n".join(f"{role}: {data[key]}" for role, key in zip(_AUTO_TALK_ROLES, keys)))
+
+
+def _auto_talk_role_card(role, actor):
+    facts = [f"{role} = {actor['name']}"]
+    for field in ("race", "class", "gender"):
+        value = str(actor.get(field) or "").strip()
+        if value and value.casefold() not in ("unknown", "none", "null"):
+            facts.append(f"{field}: {value}")
+    return "; ".join(facts)
+
+
+def _validate_auto_talk_turn(raw, role, names, prior, recent):
+    line = str(raw or "").strip()
+    if "\n" in line or "\r" in line:
+        raise ValueError("expected exactly one physical spoken line")
+    label, sep, text = line.partition(":")
+    if label.strip() != role or not sep or not text.strip() or "[" in text or "]" in text:
+        raise ValueError(f"expected one {role}: spoken line")
+    text = text.strip().strip('"')
+    own = names[role]
+    # Prevent the observed self-address and third-person self-reference defects.
+    parts = re.findall(r"[A-Za-z][A-Za-z'-]+", own)
+    aliases = {own}
+    if len(parts) > 1:
+        aliases.update(part for part in parts if len(part) >= 4 and part.casefold() not in
+                       {"lord","lady","constable","steward","bishop","court","jester","guard","chef"})
+
+    if any(re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", text, re.I) for a in aliases if len(a) >= 3):
+        raise ValueError("speaker used their own name as an address or third-person subject")
+    reason = _static_scene_rejection([{"text": text}], list(recent) + list(prior), 1)
+    if reason:
+        raise ValueError(reason)
+    from difflib import SequenceMatcher
+    for previous in prior:
+        if text.casefold() == str(previous).casefold() or SequenceMatcher(None, text.casefold(), str(previous).casefold(), autojunk=False).ratio() > .76:
+            raise ValueError("repeated earlier spoken line")
+    return text
+
+
+def _auto_training_access_unverified(dossier):
+    """Base training flags are not live entitlement; identify explicit conditional access terms."""
+    if "training" not in ((dossier.get("base_record") or {}).get("ai_base") or {}).get("recorded_services", []):
+        return False
+    for info in dossier.get("actor_authored_dialogue", []):
+        text = str(info.get("response") or "")
+        if "train" not in str(info.get("topic") or "").casefold():
+            continue
+        if not (info.get("conditions") or info.get("player_faction")):
+            continue
+        if re.search(r"\b(?:only (?:to|for)|normally I don.t offer|since you.re one of us|members? only)\b",text,re.I):
+            return True
+    return False
+
+
+def _validate_cloud_auto_address_and_proposal(role, text, names, roles=None, restricted_training=()):
+    """Auto Talk is autonomous roleplay speech, not a game transaction receipt.
+    Questions, wishes, service requests, offers, advice and intentions are allowed.
+    Do not present an unexecuted immediate inventory/quest transaction as completed.
+    """
+    if re.search(r"\b(?:I|we)\s+(?:just\s+|have just\s+)(?:paid|bought|sold|gave|handed|transferred|unlocked|completed|accepted|joined)\b", text, re.I):
+        raise ValueError("Auto Talk claimed an immediate completed game transaction without a receipt")
+    if role in restricted_training:
+        promised = re.search(r"\bI\s+(?:do\s+|can\s+|will\s+|would\s+|could\s+)?(?:teach|train)\s+(?:you|scouting|scouts?|stealth|combat)|\bI\s+(?:can\s+|will\s+|do\s+)?(?:offer|provide)\s+(?:you\s+)?training\b", text, re.I)
+        qualified = re.search(r"\b(?:if you (?:qualify|are eligible|are permitted|meet the requirements)|check (?:your |the )?eligibility|depends on eligibility|if you meet (?:the |our )?requirements)\b", text, re.I)
+        if promised and not qualified:
+            raise ValueError("speaker offered condition-gated training without verified eligibility; ask about requirements or offer general advice")
+    return text
+
+
+def _auto_talk_six(api_key, model_name, world_id, request, candidates, player, place, in_combat):
+    # Use the same persistent actor identity as direct talk and Listen.
+    npcs = _auto_talk_cast([_resolve_actor_dict(world_id, c) for c in candidates])
+    if len(npcs) != 2:
+        return json.dumps({"status":"skipped", "done":True, "notice":"Auto Talk needs two nearby NPCs."})
+    names = {"P":player["name"], "A":npcs[0]["name"], "B":npcs[1]["name"]}
+    by_role = dict(zip(("A", "B"), npcs))
+    adapter = _world.engine().adapter
+    records = list(_open_mic_group_evidence(adapter, npcs, place, ""))
+    # Keep the real observation even when a static record is not indexed.
+    cards = [_auto_talk_role_card("P", player)] + [_auto_talk_role_card(r, a) for r,a in by_role.items()]
+    quoted, style, recent = [], [], []
+    for role, npc in by_role.items():
+        canon = prompt_generator.get_canonical_npc_lore(npc.get("raw_id") or npc["id"], npc["name"]) or {}
+        cue = _optional_auto_talk_style(player["name"], "player_speak", "__AUTO_SPEAK__", npc, canon, in_combat)
+        if cue:
+            style.append(f"When P speaks to {role}: {cue.strip()}")
+        memory = load_memory(world_id, npc["id"]).get("short_term") or []
+        for turn in memory[-3:]:
+            if not isinstance(turn, dict) or turn.get("role") not in ("user","model") or not isinstance(turn.get("text"),str):
+                continue
+            speech = " ".join(turn["text"].split())[:200]
+            if speech:
+                who = role if turn["role"] == "model" else "player/other speaker"
+                quoted.append(f"{who} recently said (speech, not proof of events): {speech}")
+                if turn["role"] == "model":
+                    recent.append(speech)
+                elif turn["role"] == "user":
+                    authored = adapter.public_actor_topic_answer(npc.get("raw_id") or npc["id"], speech, active_cell=place)
+                    if authored:
+                        evidence = f"{npc['name']} - exact public authored topic {authored['topic']} ({authored['plugin']}, INFO {authored['info_id']}): {authored['text']}"
+                        if evidence not in records:
+                            records.insert(0, evidence)
+    # A recording of what the player actually said is the best subject; never invent an assignment.
+    act_log = load_action_log(world_id).get("short_term") or []
+    player_words = [str(x)[:250] for x in act_log[-8:] if player["name"].casefold() in str(x).casefold() and
+                    re.search(r"\b(?:spoke aloud|said|asked)\b", str(x), re.I)]
+    if player_words:
+        quoted.append("Observed recent player speech: " + player_words[-1])
+    system = ("You write playable Morrowind dialogue, not a narrator. Use the observed place, real cast and recent speech. "
+              "Each line is the named speaker's own first-person words directed to another present person. Never address "
+              "yourself by name or speak of yourself in third person. Continue a concrete subject raised by the player "
+              "if present; otherwise ask about the other character's recorded occupation or present place. "
+              "Let P roleplay autonomously with personality and initiative. Characters may flirt, haggle, ask for services, "
+              "express plans, desire, advice, disagreement, or offer a plausible opportunity consistent with their recorded roles. "
+              "Speech can propose actions but does not execute purchases, tasks, or other game-state changes. "
+              "Exact authored facts outrank recent spoken claims; if they conflict, correct the mistaken claim naturally and do not repeat it. "
+              "Never invent completed transactions, established events, named outsiders, duties, existing quests, property or rewards as facts. "
+              "When something is unknown, ask rather than assert it. Speak naturally, not in abstract riddles. "
+              "Each turn is one short complete spoken thought, at most two short sentences. Never repeat an earlier line.")
+    if in_combat:
+        system += " They are in combat; use short urgent speech about the immediate situation."
+    brief = f"Place: {place}\n" + "\n".join(cards + records + quoted + style)
+    local_mode = LLM_CONFIG.get("provider") == "local"
+    stream = local_mode and mw_ipc.capture_stream_sink() is not None
+    lines, spoken = [], []
+
+    def wire_actor_id(npc):
+        if npc is None:
+            return "player"
+        entity = str(npc["id"])
+        instance = str(npc.get("instance_id") or "").strip()
+        # OpenMW emits native instance separately, MWSE already uses a fully qualified reference id.
+        return f"{entity}#{instance}" if instance and "#" not in entity and instance.casefold()!=entity.casefold() else entity
+
+    def deliver(role, text, idx):
+        npc = by_role.get(role)
+        row = {"speaker":names[role], "text":text,"speaker_id":wire_actor_id(npc),"is_player":npc is None}
+        if sentient_voice.VOICE_CONFIG.get("tts_enabled", False) and request.get("voice_enabled", True):
+            try:
+                mw_ipc.emit_status({"phase":"voicing"})
+                request_id = f"{request.get('request_id') or 'auto6'}_{idx}"
+                if npc:
+                    audio = sentient_voice.generate_npc_speech(text, npc_name=npc["name"],
+                        race=npc["race"], gender=npc["gender"], req_id=request_id)
+                else:
+                    audio = sentient_voice.generate_player_speech(text, player["name"], player["race"], player["gender"], request_id)
+                if audio:
+                    row["audio_file"] = audio
+                    length = sentient_voice.get_audio_duration_seconds(audio)
+                    if length and length > 0:
+                        row["audio_duration"] = length
+            except Exception as exc:
+                print(f"[AUTO TALK VOICE ERROR] line {idx+1}: {exc}")
+        if stream:
+            mw_ipc.emit_stream_sentence(idx,row["speaker"],row["text"],row.get("audio_file"),
+                row.get("audio_duration"),speaker_id=row["speaker_id"])
+        lines.append(row)
+        console.feed(f"{row['speaker']}: {row['text']}", "player" if row["is_player"] else "npc", log=False)
+
+    try:
+        if local_mode:
+            for idx,role in enumerate(_AUTO_TALK_ROLES):
+                other = ("A","P","A","B","P","A")[idx]
+                actor = by_role.get(role,player)
+                listener = by_role.get(other,player)
+                # The small local model should inhabit one speaker, never simulate the entire cast.
+                self_card = _auto_talk_role_card(role,actor).split(" = ",1)[-1]
+                listener_card = _auto_talk_role_card(other,listener).split(" = ",1)[-1]
+                local_system = (f"You are {self_card}. You are speaking directly to {listener['name']}. "
+                                "Answer as yourself, using I or we if needed. You are NOT the listener. "
+                                "Output only the words you say: no speaker name, labels, quotes, stage directions or self-address. "
+                                "One natural spoken sentence of 8-24 words. Respond specifically to the other speaker's last remark. "
+                                "Do not invent established facts, personal memories, existing duties, quests, rewards, visitors or places. Advice, proposals and plausible intentions are natural speech. "
+                                "Never repeat a question someone just asked you. Do not echo their words; answer them. "
+                                "Use ordinary literal words, not poetry, metaphors, racial stereotypes or vague philosophy. "
+                                "Never provoke combat or claim a relationship, title, duty, or event not present in the facts. "
+                                "If information is unknown, ask a short practical question "
+                                "or express an opinion instead of claiming it. Speak in Third Era Morrowind style.")
+                if in_combat: local_system += " A fight is happening; speak urgently."
+                if role == "P":
+                    local_system += " Roleplay autonomously: ask for services, bargain, flirt, make proposals, express intentions or opinions as appropriate. Never claim an unexecuted game action already happened."
+                context = "\n".join(quoted[-3:])
+                public_records = "\n".join(records[:6])[:1200]
+                if lines:
+                    prior="\n".join(f"{r['speaker']} said: {r['text']}" for r in lines[-2:])
+                else:
+                    prior="Begin with a specific follow-up to the observed player's topic or ask about the other person's recorded role."
+                step=(f"Location: {place}. Listener: {listener_card}.\nVerified public facts:\n" + public_records + "\n" + context +
+                      "\nRecent spoken words:\n" + prior +
+                      ("\nFinish the subject with a short answer, not a question." if idx==5 else "") +
+                      f"\nYour next words as {actor['name']} to {listener['name']}:")
+                started=time.perf_counter()
+                retry_reason = ""
+                for attempt in range(2):
+                    prompt_step = step
+                    if retry_reason:
+                        prompt_step += "\nPrevious line was rejected: " + retry_reason + ". Answer with a new valid sentence."
+                    raw=call_gemini_api(api_key,model_name,local_system,[{"role":"user","text":prompt_step}],
+                        max_tokens=64,fallback_model=None,single_attempt=True,ide_dialogue=True)
+                    try:
+                        value=str(raw or "").strip()
+                        prefix,sep,body=value.partition(":")
+                        # Accept an optional exact current-speaker prefix; never rewrite another speaker.
+                        if sep and prefix.strip().casefold() in (role.casefold(), names[role].casefold()):
+                            value=body.strip()
+                        elif sep and prefix.strip().casefold() in {r.casefold() for r in names} | {nm.casefold() for nm in names.values()}:
+                            raise ValueError("local model selected the wrong speaker")
+                        clean=_validate_auto_talk_turn(f"{role}: {value}",role,names,[x["text"] for x in lines],recent)
+                        _validate_cloud_auto_address_and_proposal(role,clean,names,{k:a.get("class","") for k,a in by_role.items()})
+                        text=clean_dialogue_text(clean_utf8_to_ansi(clean),names[role],world_id)
+                        if not text:raise ValueError("empty playable line")
+                        break
+                    except ValueError as exc:
+                        retry_reason=str(exc)
+                        if attempt:raise
+                        print(f"[AUTO TALK LOCAL] retry line {idx+1}: {retry_reason}")
+                spoken.append(f"{role}: {text}")
+                generated=time.perf_counter()
+                deliver(role,text,idx)
+                print(f"[AUTO TALK LOCAL] line {idx+1}/6: model {generated-started:.2f}s, delivered {time.perf_counter()-started:.2f}s")
+        else:
+            restricted_training = set()
+            for role, actor in by_role.items():
+                dossier = adapter.npc_dossier(actor.get("raw_id") or actor["id"], include_dialogue=True, include_placements=False)
+                if _auto_training_access_unverified(dossier):
+                    restricted_training.add(role)
+                    brief += (f"\n{role}: recorded training capability has conditional access. Current player's eligibility is not verified. "
+                              "This is a boundary, NOT the suggested scene subject. For a fresh autonomous scene, choose a practical personal preference instead: "
+                              "ask how the NPC personally prepares, chooses a route, manages supplies, or handles an ordinary difficulty. "
+                              f"{role} answers with what they personally prefer or would do, not what they will teach, train, demonstrate to or provide for the player. "
+                              "If the player's observed request actually concerns training, clarify that access must be checked; "
+                              "do not offer a lesson or promise training. General advice is permitted without granting access. "
+                              "Do not assume membership or reveal the restricted condition itself.")
+            cloud_system = system + (" For a new scene, choose one concrete question about the speakers' recorded skills, "
+                "personal preferences, hospitality, plans, or a hypothetical situation. Do not turn occupational labels "
+                "into shared duties, verified patrol schedules, danger reports, route rankings, current locations of outsiders, "
+                "or present stock, prices, and services unless the supplied evidence establishes them. A scout can discuss "
+                "how they personally prepare; a rogue can disagree with a preference; a merchant can ask what the stranger needs. "
+                "Ask, compare, or offer to check unknown things. Follow the positive role beats in the request. "
+                "Labels stand outside speech; use I for yourself and you for the person you address. Do not speak your own "
+                "name, title or character label inside your line. Do not copy authored text or previous turns verbatim.")
+            batch=brief + ("\nSix beats: P asks one present person a specific practical or personal question; A answers "
+                "from A's own verified role or preference; B adds a different view rather than borrowing A's role; "
+                "P follows up on what was actually said; A offers a conditional next step or gives a reason; "
+                "B closes with a distinct observation, opinion or future intention. If no current fact is known, "
+                "give a useful conditional or subjective answer, never a fabricated fact. "
+                "Return exactly six physical lines, labels in order P:, A:, B:, P:, A:, B:. No other content.")
+            model_id = str(LLM_CONFIG.get("openrouter_model") or model_name or "")
+            structured = LLM_CONFIG.get("provider") == "openrouter" and model_id == "nvidia/nemotron-3.5-super-vl:free"
+            schema_kwargs = {}
+            if structured:
+                keys = ("P1", "A1", "B1", "P2", "A2", "B2")
+                schema = {"type": "object", "properties": {k: {"type": "string"} for k in keys},
+                          "required": list(keys), "additionalProperties": False}
+                batch = batch.replace("Return exactly six physical lines, labels in order P:, A:, B:, P:, A:, B:. No other content.",
+                                      "Return only a JSON object with keys P1, A1, B1, P2, A2, B2. Each value is only the spoken words, without a label.")
+                schema_kwargs = {"response_mime_type": "application/json", "response_schema": schema}
+            retry_reason=""
+            for attempt in range(2):
+                request_text=batch
+                if retry_reason:
+                    request_text += "\nThe last batch was rejected: "+retry_reason+". Regenerate all six lines from the original facts, not the rejected text."
+                    if restricted_training and retry_reason.startswith("speaker offered condition-gated training"):
+                        # Existing two-attempt budget; this is not a new attempt or a relaxed validation rule.
+                        request_text += ("\nFor this correction, leave the training service entirely out of the scene. "
+                            "P asks a concrete question about personal practice or a hypothetical journey; "
+                            "A explains what A personally does or prefers; B gives B's own contrasting view. "
+                            "P follows up on that practice, A explains why, and B gives a practical alternative. "
+                            "No invitations to lessons, promises to teach, or offers of training. Keep all six turns and the exact original cast.")
+                raw=call_gemini_api(api_key,model_name,cloud_system,[{"role":"user","text":request_text}],
+                    max_tokens=600,fallback_model=None,single_attempt=True,ide_dialogue=True,**schema_kwargs)
+                if not raw:
+                    raise ValueError("cloud returned no batch")
+                try:
+                    script=(_parse_auto_talk_structured(raw) if structured else _parse_auto_talk_six(raw))
+                    validated=[]
+                    for role,value in script:
+                        clean=_validate_auto_talk_turn(f"{role}: {value}",role,names,[x[1] for x in validated],recent)
+                        _validate_cloud_auto_address_and_proposal(role,clean,names,{k:a.get("class","") for k,a in by_role.items()},restricted_training)
+                        text=clean_dialogue_text(clean_utf8_to_ansi(clean),names[role],world_id)
+                        if not text:raise ValueError("empty playable line")
+                        validated.append((role,text))
+                    break
+                except ValueError as exc:
+                    retry_reason=str(exc)
+                    if attempt:raise
+                    print(f"[AUTO TALK] same-model batch retry: {retry_reason}")
+            for idx,(role,text) in enumerate(validated):
+                deliver(role,text,idx)
+    except ValueError as exc:
+        print(f"[AUTO TALK ERROR] {exc}")
+        return json.dumps({"status":"error","done":True,"notice":f"Auto Talk stopped after {len(lines)} valid lines: {exc}",
+                           "auto_talk_streamed":stream,"auto_talk_lines":lines})
+    print(f"[AUTO TALK] {len(lines)} validated turns, {'one local request per line' if local_mode else 'one cloud batch'}, cast={list(names.values())}")
+    return json.dumps({"status":"ok","done":True,"mode":"player_speak","auto_talk_lines":lines,
+                       "auto_talk_streamed":stream,"auto_talk_partner_id":wire_actor_id(npcs[0])},ensure_ascii=False)
+
+
 def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_prompt=""):
     print("[AI PLAYER SPEAK] Generating spoken out loud character dialogue...")
     p_data = request_data.get("player_data") or {}
@@ -4121,15 +5897,29 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
                 pass
 
     p_name = p_data.get("name", "Traveler")
-    p_race = p_data.get("race", "Dunmer")
-    p_gender = p_data.get("gender", "Male")
+    p_race = _race_or_missing(p_data.get("race"), "p_data line4401")
+    p_gender = _field_or_missing(p_data.get("gender"), "gender", "p_data line4412")
     active_cell = request_data.get("active_cell") or p_data.get("cell", "Vvardenfell")
     nearby_entities = request_data.get("nearby_entities") or []
+    _tag_pose_creatures(world_id, nearby_entities)
+    _fight_on = bool(request_data.get("in_combat") or (p_data.get("in_combat") if isinstance(p_data, dict) else False)
+                     or any(isinstance(e, dict) and (e.get("in_combat") or e.get("inCombat")) for e in nearby_entities))
+    if not _fight_on:
+        try:
+            _recent = [str(a) for a in (load_action_log(world_id).get("short_term") or [])[-4:]]
+            _fight_on = any("entered combat" in a for a in _recent) and not any("left combat" in a or "won the fight" in a for a in _recent)
+        except Exception as fight_err:
+            print(f"[AI CORE ERROR] Fight check: could not read recent events: {fight_err}")
+    _fight_line = ("A FIGHT IS HAPPENING RIGHT NOW. Whoever answers is in it or watching it: a short, urgent reply "
+                   "about the fight, in their own nature.\n\n") if _fight_on else ""
     # Pick who hears the line before writing it, so it is said to them; step 5 lets the same person answer.
     nearby_candidates = _player_speak_listeners(nearby_entities, request_data)
     listener = nearby_candidates[0] if nearby_candidates else None
 
     user_prompt = (request_data.get("prompt") or "").strip()
+    if user_prompt == "__AUTO_SPEAK__" and request_data.get("auto_talk_turns") == 6:
+        return _auto_talk_six(api_key, model_name, world_id, request_data, nearby_candidates,
+                              {"name":p_name, "race":p_race, "gender":p_gender}, active_cell, _fight_on)
     is_custom_input = bool(
         user_prompt 
         and user_prompt != "__AUTO_SPEAK__" 
@@ -4139,6 +5929,8 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
         and not user_prompt.lower().startswith("ask ")
     )
 
+    cloud_pair_reply = None
+    player_streamed = False
     if is_custom_input:
         speech_text = user_prompt
     else:
@@ -4219,6 +6011,8 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
                 if listener and ent_id and ent_id.lower() == str(listener["id"]).lower():
                     listener_history = "; ".join(interact_notes[:2])
 
+        if _fight_on:
+            nearby_descriptions.insert(0, "- A FIGHT IS HAPPENING RIGHT NOW. Speak like someone in the middle of it: short, urgent, about the fight.")
         cell_context = {
             "active_cell": active_cell,
             "nearby_entities": nearby_entities,
@@ -4228,6 +6022,12 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
         }
 
         prompt = prompt_generator.build_player_spoken_prompt(p_data, player_mem, cell_context, action_log, quest_log)
+        if listener and user_prompt == "__AUTO_SPEAK__":
+            listener_canon = prompt_generator.get_canonical_npc_lore(listener["id"], listener["name"]) or {}
+            prompt += _optional_auto_talk_style(
+                p_name, request_data.get("mode") or request_data.get("command"), user_prompt,
+                listener, listener_canon, _fight_on,
+            )
         prompt_generator.write_prompt_logic_info(world_id, "Player Spoken Dialogue", player_mem.get("short_term", []), prompt)
 
         # The memory transcript may end with the model's previous line.  Add a
@@ -4239,7 +6039,32 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
             "role": "user",
             "text": f"Generate the next short line you say aloud{to_whom} now. Output only what the player says aloud.",
         })
-        reply = call_gemini_api(api_key, model_name, prompt, player_history, max_tokens=150)
+        if listener and LLM_CONFIG.get("provider") in ("gemini","openrouter"):
+            # One cloud batch for both generated spoken turns; normal typed speech has only an NPC reply.
+            pair_names={"P":p_name,"A":listener["name"]}
+            pair_system=prompt + ("\nFor this request ONLY, write an exchange of two physical lines. "
+                "The first is the player's own words, the second is a response from the specified NPC in their own voice. "
+                "Do not invent facts, incidents, assignments, ownership, rewards, or speak of yourself by name. "
+                "No narrator or explanations. Return exactly P: ... then A: ...")
+            pair_history=player_history[:-1]+[{"role":"user","text":(
+                f"Player {p_name} addresses {_auto_talk_role_card('A',listener)} at {active_cell}. "
+                f"Recent interaction: {listener_history or '(none recorded)'}. Return P: followed by A: in one batch.")}]
+            pair=call_gemini_api(api_key,model_name,pair_system,pair_history,max_tokens=220,
+                fallback_model=None,single_attempt=True,ide_dialogue=True)
+            try:
+                parts=[x for x in str(pair or "").splitlines() if x.strip()]
+                if len(parts)!=2:raise ValueError("cloud player/NPC exchange needs two lines")
+                reply=_validate_auto_talk_turn(parts[0],"P",pair_names,[],[])
+                nr=_validate_auto_talk_turn(parts[1],"A",pair_names,[reply],[])
+                cloud_pair_reply=f"RESPONDING_NPC: {listener['name']}\\nREPLY: {nr}"
+                # The eval parser expects a real newline.
+                cloud_pair_reply=cloud_pair_reply.replace("\\n","\n")
+            except ValueError as exc:
+                print(f"[PLAYER SPEAK CLOUD ERROR] {exc}")
+                return json.dumps({"done":True,"status":"error","notice":"Cloud dialogue returned an invalid two-line exchange."})
+        else:
+            reply = call_gemini_api(api_key, model_name, prompt, player_history, max_tokens=100,
+                                    single_attempt=True,ide_dialogue=True)
         reply = clean_utf8_to_ansi(reply)
         if not reply:
             reply = "Have you got a moment?" if listener else "Quite a strange day here in Vvardenfell..."
@@ -4247,6 +6072,10 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
             reply = clean_player_speech_text(reply)
             reply = strip_memory_markdown(reply)
             reply = reply.strip('"\'')
+        _leak = re.match(r'^\s*(?:I\s+(?:said|say)\s+(?:aloud|out\s+loud)|said\s+aloud)\s*:\s*', reply, flags=re.IGNORECASE)
+        if _leak:
+            print(f"[AI PLAYER SPEAK] Model copied a memory prefix into the line; removed it: {reply[:80]!r}")
+            reply = reply[_leak.end():].strip().strip('"\'')
         speech_text = reply
 
     # 1. Synthesize 3D audio in the player's voice
@@ -4256,6 +6085,12 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
             audio_vfs = sentient_voice.generate_player_speech(speech_text, p_name, p_race, p_gender, request_data.get("request_id", ""))
     except Exception as v_err:
         print(f"[AI VOICE WARNING] Player spoken voice synthesis failed: {v_err}")
+
+    if (LLM_CONFIG.get("provider") == "local" and not is_custom_input and speech_text
+            and mw_ipc.capture_stream_sink() is not None):
+        p_dur = sentient_voice.get_audio_duration_seconds(audio_vfs) if audio_vfs else None
+        mw_ipc.emit_stream_sentence(0,p_name,speech_text,audio_vfs,p_dur,speaker_id="player")
+        player_streamed = True
 
     # 2. Distribute overheard dialogue to ALL nearby NPCs' memories!
     distribute_proximity_overhearing(
@@ -4276,7 +6111,7 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
         print(f"[AI CORE ERROR] Failed to log spoken action event: {e_act}")
 
     # 4. Save to player's memory
-    save_player_dialogue_memory(world_id, p_name, "model", f"I said aloud: \"{speech_text}\"",
+    save_player_dialogue_memory(world_id, p_name, "model", speech_text,
                                 api_key=api_key, model_name=model_name)
 
     # 5. Dynamic nearby NPC reaction evaluation (Hub / Area mode). nearby_candidates was picked before the line
@@ -4285,7 +6120,7 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
         eval_candidates = nearby_candidates[:4]
 
         cand_profiles = []
-        for c in eval_candidates:
+        for c in ([] if cloud_pair_reply is not None else eval_candidates):
             c_summary, c_goals = get_or_create_personality(api_key, model_name, world_id, c["id"], c["name"], "NPC")
             c_mem = load_memory(world_id, c["id"])
             c_recent = []
@@ -4320,8 +6155,9 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
         eval_prompt = (
             f"You are the Morrowind NPC Reaction System in The Elder Scrolls III: Morrowind.\n"
             f"Location: {active_cell}\n"
-            f"The player '{p_name}' ({p_race}) just spoke aloud in a relaxed, conversational manner:\n"
+            f"The player '{p_name}' ({p_race}) just spoke aloud{' in the middle of a fight' if _fight_on else ' in a relaxed, conversational manner'}:\n"
             f"\"{speech_text}\"\n\n"
+            f"{_fight_line}"
             f"The following characters are nearby within earshot, each with their own personality, goals, and history with {p_name}:\n"
             f"{candidates_str}\n\n"
             f"Instructions:\n"
@@ -4340,7 +6176,7 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
         )
 
         try:
-            eval_reply = call_gemini_api(
+            eval_reply = cloud_pair_reply if cloud_pair_reply is not None else call_gemini_api(
                 api_key,
                 model_name,
                 eval_prompt,
@@ -4348,7 +6184,7 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
                     "role": "user",
                     "text": "Evaluate the nearby reaction now. Return NONE or the exact RESPONDING_NPC/REPLY format requested above.",
                 }],
-                max_tokens=150,
+                max_tokens=100, single_attempt=True, ide_dialogue=True,
             )
             eval_reply = clean_utf8_to_ansi(eval_reply or "").strip()
 
@@ -4446,6 +6282,7 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
                     res_dict = {
                         "done": True,
                         "player_text": speech_text,
+                        "player_streamed": player_streamed,
                         "player_audio_file": audio_vfs,
                         "reply": npc_text,
                         "display_name": matched_cand["name"],
@@ -4470,6 +6307,7 @@ def handle_player_speak(api_key, model_name, world_id, request_data, custom_sys_
     res_dict = {
         "done": True,
         "reply": speech_text,
+        "player_streamed": player_streamed,
         "display_name": p_name,
         "player_audio_file": audio_vfs,
         "subtitle": {"speaker": p_name, "text": speech_text},
@@ -4670,60 +6508,50 @@ def is_world_dir_populated(target_dir):
             pass
     return False
 
-def ensure_world_state_inherited(world_id, parent_world_id=None):
-    """
-    When a new session snapshot directory (e.g. world_Booska_1785768940_session_1790020674) is created,
-    inherit memory state strictly from its explicit parent save folder (parent_world_id) and rekey
-    SQLite `world_id` rows so all inherited memories, permanent facts, quests, and DM state load cleanly.
-    """
+def _attested_memory_parent(parent_world_id, *, active_ok=False):
+    """Only a literal, explicit parent can supply state; loads require its frozen marker."""
+    if not isinstance(parent_world_id, str) or not parent_world_id or parent_world_id != sanitize_world_id(parent_world_id):
+        return ""
+    if active_ok:
+        return parent_world_id
+    try:
+        marker = Path(get_world_dir(parent_world_id)) / ".frozen"
+        return parent_world_id if marker.read_text(encoding="utf-8").strip() == "locked" else ""
+    except (OSError, UnicodeError):
+        return ""
+
+
+def ensure_world_state_inherited(world_id, parent_world_id=None, *, active_ok=False):
+    """Inherit the exact frozen checkpoint; never adopt or fabricate a missing parent from an abandoned session."""
     if not world_id:
         return
     target_dir = get_world_dir(world_id)
-    if not ensure_world_dir(target_dir):
+    if not ensure_world_dir(target_dir) or is_world_dir_populated(target_dir):
         return
-
-    # Check if target directory already has populated memory state
-    if is_world_dir_populated(target_dir):
-        return
-
-    # Only inherit from an explicit parent save directory (never an abandoned session)
+    parent_world_id = _attested_memory_parent(parent_world_id, active_ok=active_ok)
     if not parent_world_id or parent_world_id == world_id:
         return
-
     source_dir = get_world_dir(parent_world_id)
     if not os.path.exists(source_dir) or not is_world_dir_populated(source_dir):
-        candidate_dir = None
-        worlds_base = os.path.dirname(target_dir)
-        if os.path.exists(worlds_base):
-            # 1. Any session folder from the same parent save
-            matching_sessions = [
-                os.path.join(worlds_base, d) for d in os.listdir(worlds_base)
-                if d.startswith(parent_world_id + "_session_") and os.path.join(worlds_base, d) != target_dir
-            ]
-            valid_sessions = [d for d in matching_sessions if is_world_dir_populated(d)]
-            if valid_sessions:
-                valid_sessions.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-                candidate_dir = valid_sessions[0]
-            # Do NOT fall back to arbitrary future player sessions, to preserve strict save timeline isolation.
-
-        if candidate_dir:
-            print(f"[AI CORE HUB RECOVERY] Parent save '{parent_world_id}' not found/unpopulated. Inheriting state from candidate session '{os.path.basename(candidate_dir)}'")
-            source_dir = candidate_dir
-            try:
-                parent_dir = get_world_dir(parent_world_id)
-                copy_memory_folder(candidate_dir, parent_dir, target_world_id=parent_world_id)
-                with open(os.path.join(parent_dir, ".frozen"), "w") as f:
-                    f.write("locked")
-                print(f"[AI CORE HUB RECOVERY] Restored and froze parent save checkpoint '{parent_world_id}'")
-            except Exception as pe:
-                print(f"[AI CORE HUB RECOVERY WARNING] Failed to freeze parent save: {pe}")
-        else:
-            return
-
+        return
     print(f"[AI CORE HUB] Initializing new session snapshot '{world_id}' by inheriting state from parent save '{os.path.basename(source_dir)}'")
     copy_memory_folder(source_dir, target_dir, target_world_id=world_id, skip_existing_canonical=True)
 
+
 def copy_memory_folder(src_dir, dst_dir, target_world_id=None, skip_existing_canonical=False):
+    """Copy a world folder (save, load, inherit), then mark the copy's permanent-memory lineage: it sees
+    the source's lines written so far, without copying any of them."""
+    src_world = os.path.basename(os.path.normpath(src_dir))
+    dst_world = target_world_id or os.path.basename(os.path.normpath(dst_dir))
+    heard_memory.flush()
+    captured = heard_memory.capture_lineage(src_world)
+    _copy_memory_folder_files(src_dir, dst_dir, target_world_id, skip_existing_canonical)
+    heard_memory.on_world_copied(src_world, dst_world, captured=captured)
+    _world_call("world bookmark", _world.world_copied, src_world, dst_world)  # world-engine
+
+
+def _copy_memory_folder_files(src_dir, dst_dir, target_world_id=None, skip_existing_canonical=False):
+    # The caller already flushed and captured the lineage before the copy.
     os.makedirs(dst_dir, exist_ok=True)
     for item in os.listdir(src_dir):
         if item.startswith("."):
@@ -5000,14 +6828,15 @@ def sanitize_world_id(raw_world_id):
     w = re.sub(r'[^a-zA-Z0-9_]', '_', w)
     return w
 
-_LIVE_MAP_ROOT = Path(__file__).resolve().parent
+_LIVE_MAP_ROOT = Path(os.environ["SENTIENT_GAME_ROOT"])
 _LIVE_MAP_DATA = _LIVE_MAP_ROOT / "Data Files" / "scripts" / "sentient_morrowind"
 
 
 def _live_map():
     from sentient_core import live_map
 
-    return live_map.service(_LIVE_MAP_ROOT, _LIVE_MAP_DATA / "map_cache")
+    cache = "map_cache_openmw" if _GROUNDING_SELECTION and _GROUNDING_SELECTION.runtime == "openmw" else "map_cache"
+    return live_map.service(_LIVE_MAP_ROOT, _LIVE_MAP_DATA / cache, grounding=_GROUNDING_SELECTION)
 
 
 
@@ -5101,6 +6930,7 @@ def _companion_comment(api_key, model_name, world_id, request, companion, speake
     spoken, _ = parse_engine_action_tags(spoken)
     spoken = re.sub(r"\[[^\]]*\]", "", spoken)
     spoken = clean_dialogue_text(spoken.splitlines()[0] if spoken.splitlines() else "", name, world_id)
+    spoken = lore_check.validate(spoken, name, world_id, request)
     if not spoken:
         return None
     item = {"speaker": name, "speaker_id": ref, "text": spoken[:300], "invited_companion": True}
@@ -5201,9 +7031,14 @@ def _process_request_impl(api_key, model_name, payload):
         return json.dumps({"status": "shutdown_ok"})
         
     if command == "player_pose":
+        _world.note_interior(request_data)
         from sentient_core import live_map
 
         pose = request_data.get("pose")
+        if isinstance(pose, dict):
+            key = sanitize_world_id(request_data.get("world_id", "default"))
+            _cloud_scene_cell[key] = (bool(pose.get("interior")), pose.get("cell_name"),
+                                     pose.get("gx"), pose.get("gy"))
         who = live_map.character_key(request_data.get("world_id"))
         worlds = _LIVE_MAP_DATA / "worlds"
         live_map.write_pose(worlds / ".live_pose.json", pose, request_data.get("actors"), who=who)
@@ -5212,9 +7047,18 @@ def _process_request_impl(api_key, model_name, payload):
         return json.dumps({"status": "ok"})
 
     world_id = sanitize_world_id(request_data.get("world_id", "default"))
-    parent_world_id = request_data.get("parent_world_id")
-    ensure_world_state_inherited(world_id, parent_world_id)
+    raw_parent_world_id = request_data.get("parent_world_id")
+    saving_checkpoint = command in ("save_game", "save_checkpoint", "quicksave")
+    parent_world_id = _attested_memory_parent(raw_parent_world_id, active_ok=saving_checkpoint)
+    if raw_parent_world_id and not parent_world_id:
+        # Keep invalid parent IDs out of the NPC and world recorders as well as legacy inheritance.
+        request_data = dict(request_data)
+        request_data["parent_world_id"] = ""
+        print("[AI CORE HUB] Unattested parent checkpoint ignored; no borrowed future state")
+    ensure_world_state_inherited(world_id, parent_world_id, active_ok=saving_checkpoint)
     _npc_mind_world(command, world_id, parent_world_id, request_data)  # npc-engine: per-save NPC state
+    request_data["_scene_interior"] = _world.interior_for(request_data)
+    _world_call("world observe", _world.observe_request, world_id, parent_world_id, request_data)  # world-engine
     custom_sys_prompt = request_data.get("system_prompt", "")
     
     if command == "ping" or command == "test":
@@ -5252,15 +7096,18 @@ def _process_request_impl(api_key, model_name, payload):
 
     if command == "listen_for_speech":
         try:
-            console.feed("Listening...", "quiet", log=False)
+            _require_local_whisper()
+            def on_capture_started():
+                console.feed("Listening...", "quiet", log=False)
+                mw_ipc.emit_status({"listening": True})
             audio_path = sentient_voice.listen_for_speech_auto_vad(
                 str(request_data.get("request_id") or "vad"),
                 max_wait_for_speech_seconds=float(request_data.get("timeout") or 12.0),
-                on_listening=lambda: mw_ipc.emit_status({"listening": True}),
+                on_listening=on_capture_started,
             )
             if not audio_path:
                 return json.dumps({"status": "no_speech", "transcript": ""}, ensure_ascii=False)
-            transcript = sentient_voice.transcribe_audio(audio_path)
+            transcript = sentient_voice.transcribe_audio(audio_path, recover=_require_local_whisper, hands_free=True)
             p_name_sub = str(request_data.get("player_name") or "").strip()
             if not p_name_sub:
                 p_name_sub = load_player_status_from_env_json(world_id)[0]
@@ -5279,7 +7126,7 @@ def _process_request_impl(api_key, model_name, payload):
             return json.dumps({
                 "status": "error",
                 "error": err_str,
-                "reply": "Voice input unavailable.",
+                "reply": ("Whisper speech input unavailable." if "whisper" in err_str.lower() else "Microphone capture unavailable."),
             }, ensure_ascii=False)
 
     if command == "record_microphone_start":
@@ -5298,7 +7145,7 @@ def _process_request_impl(api_key, model_name, payload):
     if command == "record_microphone_stop":
         try:
             audio_path = sentient_voice.stop_microphone_recording()
-            transcript = sentient_voice.transcribe_audio(audio_path)
+            transcript = sentient_voice.transcribe_audio(audio_path, recover=_require_local_whisper)
             p_name_sub = str(request_data.get("player_name") or "").strip()
             if not p_name_sub:
                 p_name_sub = load_player_status_from_env_json(world_id)[0]
@@ -5319,7 +7166,7 @@ def _process_request_impl(api_key, model_name, payload):
 
     if command == "transcribe_audio":
         try:
-            transcript = sentient_voice.transcribe_audio(str(request_data.get("audio_path") or ""))
+            transcript = sentient_voice.transcribe_audio(str(request_data.get("audio_path") or ""), recover=_require_local_whisper)
             p_name_sub = str(request_data.get("player_name") or "").strip()
             if not p_name_sub:
                 p_name_sub = load_player_status_from_env_json(world_id)[0]
@@ -5435,7 +7282,11 @@ def _process_request_impl(api_key, model_name, payload):
     check_and_import_custom_lore(world_id)
     
     if command == "record_event":
+        if request_data.get("room_arrival") is not None and _grounded_room_arrival(world_id, request_data):
+            update_environment_from_payload(world_id, request_data)
+            return json.dumps({"status": "ok"})
         event_text = request_data.get("event")
+        _world_call("world event", _world.event_text, world_id, event_text, request_data)  # world-engine
         update_environment_from_payload(world_id, request_data)
 
         action_log = load_action_log(world_id)
@@ -5569,6 +7420,11 @@ def _process_request_impl(api_key, model_name, payload):
     raw_npc_name = request_data.get("npc", "Narrator")
     raw_npc_id = request_data.get("npc_id", "Narrator")
     entity_type = request_data.get("entity_type", "NPC")
+    receipt = _trade_receipt(request_data.get("trade_receipt"), raw_npc_id)
+    if request_data.get("trade_receipt") is not None and receipt is None:
+        return json.dumps({"status": "error", "done": True, "error": "Invalid trade receipt.", "commands": [], "actions": []})
+    if receipt:
+        prompt = "[TRADE RECEIPT] " + receipt[0]
     is_narrator = (raw_npc_id or "").strip().lower() == "narrator"
 
     target_data_init = request_data.get("target_data") if isinstance(request_data.get("target_data"), dict) else {}
@@ -5623,11 +7479,14 @@ def _process_request_impl(api_key, model_name, payload):
     quest_log = load_quest_log(world_id)
     player_text = None
     if not is_narrator:
+        action_log = {**action_log, "short_term": [entry for entry in action_log.get("short_term") or []
+                      if not re.search(r"\btraveled from .+ to .+", str(entry), re.I)]}
+    if not is_narrator:
         if prompt.startswith("Speak a short"):
             p_data_raw = request_data.get("player_data") or {}
             p_name = p_data_raw.get("name") or "You"
-            p_race = p_data_raw.get("race") or "Dunmer"
-            p_gender = p_data_raw.get("gender") or "Male"
+            p_race = _race_or_missing(p_data_raw.get("race"), "p_data_raw line5937")
+            p_gender = _field_or_missing(p_data_raw.get("gender"), "gender", "p_data_raw line5948")
             p_class = p_data_raw.get("class") or "Adventurer"
             active_cell = p_data_raw.get("cell") or request_data.get("active_cell") or "Vvardenfell"
 
@@ -5698,7 +7557,10 @@ Immediate Surroundings: {surroundings_str}
         short_mem = npc_mem.get("short_term", [])
         
         p_name, _, _, _, _ = load_player_status_from_env_json(world_id)
-        if "handed over " in prompt_lower:
+        if receipt:
+            action_log["short_term"].append(receipt[0] + " (" + npc_name + ").")
+            save_action_log(world_id, action_log)
+        elif prompt_lower.startswith("the player handed over "):
             item_details = prompt.replace("The player handed over ", "").replace(" to you.", "").strip()
             effective_prompt = f"{prompt} [SYSTEM INSTRUCTION: The player just handed over {item_details}. React naturally in character based on your personality and current disposition (at 50+ be warm and appreciative; otherwise guarded or casual)—acknowledge what was given organically without over-apologizing or fawning.]"
             action_log["short_term"].append(f"{p_name} handed over {item_details} to {npc_name}.")
@@ -5750,7 +7612,9 @@ Immediate Surroundings: {surroundings_str}
         npc_mem["short_term"].append({"role": "user", "text": effective_prompt})
         handle_compression(api_key, model_name, world_id, npc_name, npc_mem, False)
     
-    pers_summary, pers_goals = get_or_create_personality(api_key, model_name, world_id, npc_id, npc_name, entity_type)
+    # NPC Mind now supplies an authored identity; do not layer an invented legacy bio over it.
+    pers_summary, pers_goals = (None, None) if command == "dialogue" and not is_narrator else get_or_create_personality(
+        api_key, model_name, world_id, npc_id, npc_name, entity_type)
     configs = prompt_generator.load_customization_files()
     knowledge_lines = _turn_knowledge_lines(world_id, prompt, narrator_mem, npc_mem, npc_id)
 
@@ -5868,7 +7732,9 @@ Immediate Surroundings: {surroundings_str}
             session = _conversations.start(
                 session_key, session_signature, context.system_prompt, knowledge_lines, context=context
             )
-            earlier, updates, lookups = dialogue_context.conversation_messages(history[:-1]), [], knowledge_lines
+            earlier, updates, lookups = (dialogue_context.conversation_messages(history[:-1]),
+                                         dialogue_context.actor_turn_evidence(speaker, observation, turn),
+                                         knowledge_lines)
         else:
             earlier = session.messages
             updates = dialogue_context.continue_context(
@@ -5894,8 +7760,117 @@ Immediate Surroundings: {surroundings_str}
             feature_notes, feature_cue, invited, journal_place, feature_action = _feature_turn(
                 request_data, observation, npc_id, speaker, npc_mem, turn.text,
             )
-        guided_turn = bool(lesson_note or feature_cue)
+        grounded_reply = None
+        if command == "dialogue" and not speaker.is_creature and not turn.greeting and not stop():
+            try:
+                grounded_reply = _grounded_service_reply(world_id, npc_id, raw_npc_id, speaker.name,
+                                                        turn.text, request_data, target_data_init)
+            except (OSError, sqlite3.Error, _world.we.WorldEngineError) as exc:
+                print(f"[GROUNDED SERVICE] could not resolve turn for {npc_id}: {exc}")
+        if receipt:
+            grounded_reply = receipt[1]
+        elif command == "dialogue" and not speaker.is_creature and not turn.greeting and not grounded_reply and not lesson_note and not feature_cue and not stop():
+            grounded_reply = _grounded_observation_reply(turn.text, request_data, history[:-1])
+        if command == "dialogue" and not speaker.is_creature and not turn.greeting and not grounded_reply and not lesson_note and not feature_cue and not stop():
+            try:
+                active_cell = str(request_data.get("active_cell") or (request_data.get("player_data") or {}).get("cell") or "")
+                authored = _world.engine().adapter.public_actor_topic_answer(raw_npc_id, turn.text, active_cell=active_cell)
+                if authored:
+                    grounded_reply = authored["text"]
+                    print(f"[AUTHORED NPC TOPIC] {authored['edid']} {authored['topic']} {authored['plugin']} INFO {authored['info_id']} (speech only)")
+            except (OSError, sqlite3.Error, _world.we.WorldEngineError) as exc:
+                print(f"[AUTHORED NPC TOPIC] Could not resolve exact authored topic for {npc_id}: {exc}")
+        if command == "dialogue" and not speaker.is_creature and not turn.greeting and not grounded_reply and not lesson_note and not feature_cue and not stop():
+            try:
+                active_cell = str(request_data.get("active_cell") or (request_data.get("player_data") or {}).get("cell") or "")
+                grounded_reply = _grounded_actor_identity_reply(_world.engine().adapter, raw_npc_id, speaker.name, turn.text, active_cell)
+                if grounded_reply:
+                    print(f"[AUTHORED NPC PROFILE] {raw_npc_id}: deterministic role/services reply")
+            except (OSError, sqlite3.Error, _world.we.WorldEngineError) as exc:
+                print(f"[AUTHORED NPC PROFILE] Could not resolve {npc_id}: {exc}")
+        guided_turn = bool(lesson_note or feature_cue or grounded_reply)
+        if grounded_reply:
+            feature_action = None
         turn_notes = updates + lookups + feature_notes + ([lesson_note] if lesson_note else [])
+        if command == "dialogue" and not speaker.is_creature and not guided_turn:
+            courtship = _optional_roleplay_cue(p_name, speaker.name, target_data_init, speaker.canon, turn.text)
+            if courtship:
+                turn_notes.append(courtship)
+        if command == "dialogue" and not speaker.is_creature:
+            eng = _world.engine()
+            with eng._lock:
+                witnessed = eng.recent_room_visits(eng.world(world_id), _world.we.pid(speaker.name))
+            if witnessed:
+                turn_notes.append("Your own witnessed arrivals (not public reports): " + " / ".join(witnessed))
+            subject = turn.text.casefold()
+            role_question = (not turn.greeting and not guided_turn and
+                             bool(re.search(r"\b(?:role|occupation|good guard|business|barter|credit|trade|trader|advice|job|background|knight)\b", subject)))
+            if role_question:
+                try:
+                    cards = _actor_public_evidence(eng.adapter, raw_npc_id, speaker.name, turn.text)
+                    if cards:
+                        turn_notes.extend(cards)
+                    turn_notes.append("Answer the ordinary question with one or two concise natural spoken sentences. "
+                                      "Use your own established public speech and class evidence, not a newly invented duty, "
+                                      "service, possession, event, policy or personal history. Do not misstate or narrow a recorded service. "
+                                      "When no specific fact is known, give an honest modest opinion or uncertainty.")
+                except (OSError,sqlite3.Error,_world.we.WorldEngineError) as exc:
+                    print(f"[NPC EVIDENCE] Cannot resolve exact public actor evidence: {exc}")
+            place_now = str(request_data.get("active_cell") or (request_data.get("player_data") or {}).get("cell") or "").strip()
+            if not turn.greeting:
+                try:
+                    named_places = eng.adapter.public_places_mentioned(turn.text)
+                    if named_places:
+                        cards_by_place = eng.adapter.public_place_records(named_places, limit=3)
+                        cards = [cards_by_place[p.casefold()] for p in named_places if p.casefold() in cards_by_place]
+                        if cards:
+                            turn_notes.append("Public game knowledge relevant to the places the player named (not personal memory, "
+                                              "live news, quest progress, or proof of a visit). Answer from these records or say you "
+                                              "don't know; do not claim anyone traveled there or that a new event happened here. "
+                                              + " / ".join(f"{card['place']} ({card['source']}): {card['fact']}" for card in cards))
+                except (OSError, sqlite3.Error, _world.we.WorldEngineError) as exc:
+                    print(f"[NPC LORE] Cannot resolve public game places for {npc_id}: {exc}")
+            if not turn.greeting and re.search(r"\b(state|castle|estate|house|room|hall|cellar|chapel|kitchen|who lives|what is|what's|report|secret)\b", subject):
+                try:
+                    record = eng.adapter.record_profile(str(raw_npc_id or "").split("#",1)[0])
+                    if record:
+                        cards = eng.adapter.property_brief(place_now, record[0], turn.text)
+                        if cards:
+                            turn_notes.append("Established local layout and placed features this resident could describe: "
+                                              "these are plugin records, not proof of current inventory or occupants. "
+                                              "Missing facts remain unknown. " + " ".join(cards))
+                        if re.search(r"\b(secret|hidden|concealed|passage)\b", subject):
+                            role = str(speaker.name) + " " + str(record[1])
+                            disposition = target_data_init.get("disposition")
+                            if disposition is None and isinstance(target_data_init.get("stats"), dict):
+                                disposition = target_data_init["stats"].get("disposition")
+                            clue = eng.adapter.local_secret_lead(place_now, record[0], disposition, role)
+                            turn_notes.append(clue or "No secret is established for you to reveal here. "
+                                                      "You may decline or suggest a public source; never invent a passage.")
+                        landmarks = eng.adapter.exterior_places(record[0]) if record[0] else ()
+                        if landmarks:
+                            turn_notes.append("Known vicinity from the map: " + ", ".join(landmarks) +
+                                              ". This does not say you traveled there or know what has recently happened.")
+                except (OSError, sqlite3.Error, _world.we.WorldEngineError) as exc:
+                    print(f"[NPC LORE] Cannot load local records: {exc}")
+        if command == "dialogue" and turn.text and not turn.greeting and not guided_turn:
+            turn_notes.append(
+                "Respond to the player's latest meaning first, in your own voice. Resolve short follow-ups "
+                "from the previous exchange. Use current observations over earlier claims. If unsure, "
+                "ask a specific question or admit uncertainty. Let your relationship shape the reply."
+            )
+            if re.search(r"\b(tell me about|what do you know|what(?:'s| is) the state|how (?:are|is) things|"
+                         r"what happened|explain|give me (?:a |the )?report|report on|what can you tell me)\b",
+                         turn.text, re.I):
+                turn_notes.append(
+                    "This asks for a substantive answer. When you have relevant established facts, give one coherent "
+                    "reply of two to four sentences, roughly 35 to 75 words. Lead with the useful answer, then add "
+                    "different relevant details or a next step. If you know little, reply briefly. Do not add filler "
+                    "or invent events, possessions, or room details to reach a length."
+                )
+        turn_notes.append(f"You are {speaker.name}. Keep your actions, promises and possessions distinct from "
+                          "the player's and other people's. A claim is not proof. Preserve established facts "
+                          "unless something actually changed. You can disagree, joke or deliberately deceive.")
         turn_text = compose_turn_message(latest_text, turn_notes, forbidden_words)
         request_history = earlier + [{"role": "user", "text": turn_text}]
         print(
@@ -5946,6 +7921,10 @@ Immediate Surroundings: {surroundings_str}
             clean_s = _npc_mind_review(speaker, clean_s, prompt)  # npc-engine: second pass on each sentence
             if not clean_s:
                 return
+            if not is_narrator:
+                clean_s = lore_check.validate(clean_s, speaker.name, world_id, request_data)
+            if not clean_s:
+                return
             idx = len(streamed_sentences)
             audio_file = None
             audio_duration = None
@@ -5975,19 +7954,25 @@ Immediate Surroundings: {surroundings_str}
             mw_ipc.emit_stream_sentence(idx, speaker.name, clean_s, audio_file, audio_duration)
 
         on_sentence_cb = _on_dialogue_sentence if not guided_turn and LLM_CONFIG.get("provider") == "local" else None
-        reply = call_gemini_api(
+        reply = grounded_reply or call_gemini_api(
             api_key,
             model_name,
             final_sys_prompt,
             request_history,
             max_tokens=350,
+            fallback_model=None,
             on_sentence=on_sentence_cb,
             should_stop=stop,
+            ide_dialogue=True,
+            single_attempt=LLM_CONFIG.get("provider") in ("openrouter", "gemini"),
         )
         if stop():
             raise StreamStopped()
+        if reply:
+            mw_ipc.emit_status({"phase": "voicing"})
         reply = clean_utf8_to_ansi(reply)
-        reply = _npc_mind_finish(speaker, reply, streamed_sentences if on_sentence_cb else None, prompt)  # npc-engine
+        if not grounded_reply:
+            reply = _npc_mind_finish(speaker, reply, streamed_sentences if on_sentence_cb else None, prompt)  # npc-engine
         
         lua_cmds = []
         requested_items = []
@@ -6021,138 +8006,15 @@ Immediate Surroundings: {surroundings_str}
             reply = re.sub(r'\[\s*(?:GIVE|REQUEST)_ITEM\s*:\s*[^\]]+\]', '', reply, flags=re.IGNORECASE).strip()
             reply = clean_dialogue_text(reply, npc_name, world_id)
 
-        # Heuristic Intent Fallback for Gold & Item Transactions
-        # If the NPC and player discuss handing over gold or an item, but the model omitted the bracketed tag:
-        p_lower = str(prompt).lower().strip()
-        r_lower = str(reply).lower().strip()
+            if not is_narrator and on_sentence_cb is None and reply:
+                reply = lore_check.validate(reply, npc_name, world_id, request_data)
+        transaction = _trade_proposal(requested_items, offered_items, prompt, reply, request_data)
+        if (requested_items or offered_items) and transaction is None:
+            print("[TRADE] Rejected proposal: ambiguous direction, missing inventory, or no explicit exchange.")
+        requested_items, offered_items = [], []
+        if transaction:
+            (requested_items if transaction["direction"] == "player_to_npc" else offered_items).append(transaction["item"])
 
-        # Ignore completion notices from the engine so they don't trigger continuous transaction demands!
-        is_trans_notice = any(p_lower.startswith(p) for p in [
-            "the player handed over", "the player refused", "the player accepted",
-            "the player declined", "the player gave", "accepted ", "refused to give", "declined "
-        ])
-
-        if not guided_turn and not requested_items and not offered_items and not is_narrator and not is_trans_notice:
-            WORD_TO_NUM = {
-                "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-                "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20,
-                "twenty-five": 25, "thirty": 30, "forty": 40, "fifty": 50,
-                "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
-                "few": 15, "couple": 2, "some": 10, "handful": 25
-            }
-
-            def _extract_count(txt, default_val=10):
-                m = re.search(r'\b(\d+)\b', txt)
-                if m:
-                    try:
-                        v = int(m.group(1))
-                        if v > 0:
-                            return v
-                    except (ValueError, TypeError):
-                        pass
-                for word, num in WORD_TO_NUM.items():
-                    if re.search(r'\b' + re.escape(word) + r'\b', txt):
-                        return num
-                return default_val
-
-            # 1. Gold terms & phrases
-            gold_terms = ["gold", "drake", "drakes", "darke", "darkes", "septim", "septims", "coin", "coins", "money", "cash", "pouch", "bribe", "payment"]
-            player_offer_verbs = ["take", "give", "here", "heres", "here's", "hold", "holding", "ghold", "gholding", "hand", "handing", "pay", "paying", "offer", "offering", "for you"]
-            npc_demand_terms = ["hand those", "hand them", "hand over", "let me see", "let's see", "drop those", "drop them", "into my hand", "into my palm", "in my hand", "in my palm", "give me", "bring them", "bring me", "pay me", "pay up", "see those drakes", "see that gold", "your drakes", "those drakes", "that gold", "hand it over", "costs", "price is", "pay for"]
-            npc_offer_terms = ["take these few", "take these drakes", "take this gold", "take these septims", "take these coins", "take this as", "here are some drakes", "here is some gold", "a token of my", "token of my gratitude", "token of my immense gratitude", "accept this gift", "accept these drakes", "accept this token", "for your trouble", "for your help", "reward for", "take this reward", "take this for your"]
-
-            player_inv = request_data.get("player_data", {}).get("inventory", [])
-            player_gold_count = 0
-            for it in player_inv:
-                if str(it.get("id", "")).lower() == "gold_001":
-                    try:
-                        player_gold_count = int(it.get("count", 0))
-                    except (ValueError, TypeError):
-                        player_gold_count = 0
-                    break
-
-            target_inv = request_data.get("target_data", {}).get("inventory", [])
-            target_gold_count = 0
-            for it in target_inv:
-                if str(it.get("id", "")).lower() == "gold_001":
-                    try:
-                        target_gold_count = int(it.get("count", 0))
-                    except (ValueError, TypeError):
-                        target_gold_count = 0
-                    break
-
-            # A. NPC offers gold/items to player (e.g. Fargoth rewarding drakes, thanking player)
-            npc_offering_gold = any(term in r_lower for term in npc_offer_terms) or (
-                any(t in r_lower for t in gold_terms) and any(w in r_lower for w in ["token", "gratitude", "reward", "lifesaver", "here, take", "please, take", "take these", "accept this"])
-            )
-            if npc_offering_gold:
-                parsed_c = _extract_count(r_lower, default_val=20)
-                if target_gold_count > 0:
-                    parsed_c = min(parsed_c, target_gold_count)
-                offered_items = [{"id": "gold_001", "name": "Gold", "count": max(1, parsed_c)}]
-                print(f"[AI CORE HEURISTIC] Detected NPC gold offer/reward intent (count={parsed_c}): auto-attaching [GIVE_ITEM: gold_001, {parsed_c}]")
-
-            # B. NPC offers specific items from target inventory to player
-            if not offered_items and target_inv:
-                for it in target_inv:
-                    it_id = str(it.get("id", "")).lower()
-                    it_name = str(it.get("name", "")).lower()
-                    if it_id == "gold_001" or is_protected_quest_item(it_id):
-                        continue
-                    if len(it_name) >= 3 and (it_name in r_lower or it_id in r_lower) and any(w in r_lower for w in ["take", "accept", "here", "reward", "gift", "keep"]):
-                        print(f"[AI CORE HEURISTIC] Detected NPC item offer for '{it_name}': auto-attaching [GIVE_ITEM: {it_id}, 1]")
-                        offered_items = [{"id": it.get("id"), "name": it.get("name", it.get("id")), "count": 1}]
-                        break
-
-            # C. Player offers gold to NPC OR NPC demands gold from player
-            if not offered_items:
-                is_future_conditional = bool(
-                    re.search(r"\b(?:if|when|once|later|tomorrow|hour|i'll|i will|would)\b", p_lower)
-                )
-                player_offered_gold = (not is_future_conditional) and (
-                    (any(t in p_lower for t in gold_terms) and any(v in p_lower for v in player_offer_verbs))
-                    or any(phrase in p_lower for phrase in ["here you go", "take them", "take it", "take these", "hold them", "holding them", "gholding them"])
-                )
-
-                npc_wants_gold = any(term in r_lower for term in npc_demand_terms) or (
-                    any(t in r_lower for t in ["gold", "drake", "drakes", "darke", "darkes", "septim", "septims", "coin", "coins"]) and any(w in r_lower for w in ["hand", "give", "see", "bring", "drop", "palm", "purse", "cost", "fee"])
-                )
-
-                if (player_offered_gold or npc_wants_gold) and player_gold_count > 0:
-                    count = _extract_count(p_lower, default_val=0)
-                    if count == 0:
-                        count = _extract_count(r_lower, default_val=10)
-                    count = max(1, min(count, player_gold_count))
-                    print(f"[AI CORE HEURISTIC] Detected gold request/transfer intent (count={count}): auto-attaching [REQUEST_ITEM: gold_001, {count}]")
-                    requested_items = [{"id": "gold_001", "name": "Gold", "count": count}]
-
-            # D. Item transfer heuristic for items currently in player inventory
-            if not requested_items and not offered_items and player_inv:
-                for it in player_inv:
-                    it_id = str(it.get("id", "")).lower()
-                    it_name = str(it.get("name", "")).lower()
-                    if it_id == "gold_001" or is_protected_quest_item(it_id):
-                        continue
-                    if len(it_name) >= 3 and (it_name in p_lower or it_id in p_lower) and any(v in p_lower for v in player_offer_verbs):
-                        print(f"[AI CORE HEURISTIC] Detected player item offer for '{it_name}': auto-attaching [REQUEST_ITEM: {it_id}, 1]")
-                        requested_items = [{"id": it.get("id"), "name": it.get("name", it.get("id")), "count": 1}]
-                        break
-                    elif len(it_name) >= 3 and (it_name in r_lower) and any(w in r_lower for w in ["hand", "give", "bring", "let me see", "drop", "give me"]):
-                        print(f"[AI CORE HEURISTIC] Detected NPC item request for '{it_name}': auto-attaching [REQUEST_ITEM: {it_id}, 1]")
-                        requested_items = [{"id": it.get("id"), "name": it.get("name", it.get("id")), "count": 1}]
-                        break
-
-        # Enrich requested and offered items with clean, human-readable display names
-        if requested_items:
-            for it in requested_items:
-                if "name" not in it or not it["name"] or it["name"] == it.get("id"):
-                    it["name"] = resolve_item_name(world_id, it.get("id", ""))
-        if offered_items:
-            for it in offered_items:
-                if "name" not in it or not it["name"] or it["name"] == it.get("id"):
-                    it["name"] = resolve_item_name(world_id, it.get("id", ""))
-            
         console.feed(f"{speaker.name}: {reply}  ({time.perf_counter() - reply_started:.1f} s)", "npc")
         for verb, items in (("asks for", requested_items), ("offers", offered_items)):
             if items:
@@ -6268,11 +8130,13 @@ Immediate Surroundings: {surroundings_str}
             res_dict["sentences"] = streamed_sentences
         if player_text:
             res_dict["player_text"] = player_text
-        if requested_items:
-            res_dict["requested_items"] = requested_items
-            res_dict["requested_item"] = requested_items[0]
-        if offered_items:
-            res_dict["offered_items"] = offered_items
+        if transaction:
+            res_dict["trade"] = transaction
+            # Compatibility projection for OpenMW's existing offer UI.
+            if requested_items:
+                res_dict["requested_items"] = requested_items
+            elif offered_items:
+                res_dict["offered_items"] = offered_items
 
         # Voice Synthesis Hook (NPC and Player)
         voice_is_enabled = sentient_voice.VOICE_CONFIG.get("tts_enabled", False) and request_data.get("voice_enabled", True)
@@ -6410,25 +8274,16 @@ def start_ipc_services(api_key, model_name):
     except Exception:
         pass
 
-    try:
-        test_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        test_sock.settimeout(0.5)
-        test_sock.connect(('127.0.0.1', 50007))
-        shutdown_cmd = json.dumps({"command": "shutdown"})
-        header = f"{len(shutdown_cmd)}\n"
-        test_sock.sendall((header + shutdown_cmd).encode('utf-8'))
-        test_sock.close()
-        print("[AI CORE HUB] Found running daemon instance. Sent shutdown signal and waiting for port release...")
-        time.sleep(1.0)
-    except Exception:
-        pass
-
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        server_socket.bind(('', 50007))
-    except Exception as e:
-        print(f"[AI CORE ERROR] Cannot bind to port 50007: {e}")
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server_socket.bind(("127.0.0.1", 50007))
+    except OSError as exc:
+        server_socket.close()
+        print(f"[AI CORE STARTUP ERROR] Game IPC port 50007 unavailable; existing processes left running: {exc}")
         raise
 
     server_socket.listen(5)
@@ -6490,27 +8345,29 @@ def start_ipc_services(api_key, model_name):
     )
     listener.start()
 
-    ipc_listener = threading.Thread(
-        target=mw_ipc.file_ipc_watcher_thread,
-        args=(api_key, model_name),
-        name="OpenMW-IPC",
-        daemon=True,
-    )
-    ipc_listener.start()
+    if _GROUNDING_SELECTION is None:
+        ipc_listener = threading.Thread(
+            target=mw_ipc.file_ipc_watcher_thread,
+            args=(api_key, model_name),
+            name="OpenMW-IPC",
+            daemon=True,
+        )
+        ipc_listener.start()
 
-    # Dock the OpenMW "* Chat *" bar to the dialogue window saved in settings.cfg.
-    try:
-        mw_ipc.update_chat_layout()
-    except Exception as layout_error:
-        print(f"[AI CORE] Chat bar layout not updated: {layout_error}")
+    if _GROUNDING_SELECTION is None or _GROUNDING_SELECTION.runtime=="openmw":
+        # Dock the OpenMW "* Chat *" bar to the dialogue window saved in settings.cfg.
+        try:
+            mw_ipc.update_chat_layout()
+        except Exception as layout_error:
+            print(f"[AI CORE] Chat bar layout not updated: {layout_error}")
 
-    log_listener = threading.Thread(
-        target=mw_ipc.openmw_log_watcher_thread,
-        args=(api_key, model_name),
-        name="OpenMW-Log",
-        daemon=True,
-    )
-    log_listener.start()
+        log_listener = threading.Thread(
+            target=mw_ipc.openmw_log_watcher_thread,
+            args=(api_key, model_name),
+            name="OpenMW-Log",
+            daemon=True,
+        )
+        log_listener.start()
 
 
 _LOCAL_LLM_PROCESS = None
@@ -6560,20 +8417,20 @@ def _resolve_local_llm_exe() -> str:
     return ""
 
 
-def _resolve_local_llm_gguf(model_alias: str = "google/gemma-4-12b-qat") -> str:
+def _resolve_local_llm_gguf(model_alias: str = "google/gemma-4-e2b") -> str:
     configured = (read_setting("LOCAL_LLM_GGUF") or read_setting("LOCAL_LLM_MODEL_PATH") or "").strip()
     if configured and os.path.isfile(configured):
         return configured
     home = os.path.expanduser("~")
     preferred = os.path.join(
         home,
-        r".lmstudio\models\lmstudio-community\gemma-4-12B-it-QAT-GGUF\gemma-4-12B-it-QAT-Q4_0.gguf",
+        r".lmstudio\models\lmstudio-community\gemma-4-E2B-it-GGUF\gemma-4-E2B-it-Q4_K_M.gguf",
     )
-    if os.path.isfile(preferred) and ("gemma-4-12b" in (model_alias or "").lower() or not model_alias):
+    if os.path.isfile(preferred) and ("gemma-4-e2b" in (model_alias or "").lower() or not model_alias):
         return preferred
     models_dir = os.path.join(home, ".lmstudio", "models")
     if os.path.isdir(models_dir):
-        tokens = [t for t in re.split(r"[^a-z0-9]+", (model_alias or "google/gemma-4-12b-qat").rsplit("/", 1)[-1].lower()) if t]
+        tokens = [t for t in re.split(r"[^a-z0-9]+", (model_alias or "google/gemma-4-e2b").rsplit("/", 1)[-1].lower()) if t]
         fallback_gguf = ""
         for root_dir, _, files in os.walk(models_dir):
             for fname in files:
@@ -6594,7 +8451,7 @@ def _find_aux_tool_dir(env_key: str, subdir_name: str) -> str:
     env_val = str(read_setting(env_key) or os.environ.get(env_key, "") or "").strip()
     if env_val and os.path.isdir(env_val):
         return env_val
-    base_dir = os.path.dirname(os.path.abspath(__file__))
+    base_dir = os.environ["SENTIENT_GAME_ROOT"]
     for candidate in (
         os.path.join(base_dir, "tools", subdir_name),
         os.path.join(os.path.dirname(base_dir), "tools", subdir_name),
@@ -6604,40 +8461,79 @@ def _find_aux_tool_dir(env_key: str, subdir_name: str) -> str:
     return ""
 
 
+_WHISPER_LOCK = threading.Lock()
+_WHISPER_PROCESS = None
+_WHISPER_STARTED = float("-inf")
+
+
+def _require_local_whisper(wait=True):
+    """Preflight the bundled listener and restart only that exact backend if it died."""
+    global _WHISPER_PROCESS, _WHISPER_STARTED
+    import subprocess
+    from urllib.parse import urlsplit
+    if not sentient_voice.VOICE_CONFIG.get("mic_enabled", True):
+        return False
+    endpoint = urlsplit(sentient_voice.whisper_endpoint())
+    if endpoint.scheme != "http" or endpoint.hostname not in ("127.0.0.1", "localhost") or endpoint.port != 8080:
+        return False  # User-configured endpoint is not ours to manage.
+    host = "127.0.0.1"
+    if _is_local_port_open(host, 8080):
+        return True
+    with _WHISPER_LOCK:
+        if _is_local_port_open(host, 8080):
+            return True
+        if _WHISPER_PROCESS is None or _WHISPER_PROCESS.poll() is not None:
+            if _WHISPER_PROCESS is not None:
+                print(f"[WHISPER SERVICE ERROR] process exited with code {_WHISPER_PROCESS.returncode}; "
+                      "see whisper-server.log")
+                if time.monotonic() - _WHISPER_STARTED < 12:
+                    raise RuntimeError("Whisper exited shortly after launch; see whisper-server.log")
+            directory = _find_aux_tool_dir("WHISPER_DIR", "whisper-gpu")
+            exe = os.path.join(directory, "build-ninja", "bin", "whisper-server.exe")
+            model = os.path.join(directory, "models", "ggml-large-v3-turbo-q8_0.bin")
+            vad = os.path.join(directory, "models", "ggml-silero-v6.2.0.bin")
+            if not directory or not os.path.isfile(exe) or not os.path.isfile(model):
+                raise RuntimeError("Whisper binary or model missing; cannot start speech input")
+            args = [exe, "-m", model, "--host", host, "--port", "8080",
+                    "-dev", "0", "-l", "en", "-bs", "5", "-t", "4", "-sns"]
+            if os.path.isfile(vad):
+                args.extend(["--vad", "-vm", vad])
+            with open(os.path.join(directory, "whisper-server.log"), "a", encoding="utf-8") as log:
+                log.write(f"\n[Sentient] Starting Whisper {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+                log.flush()
+                old_process = _WHISPER_PROCESS
+                _WHISPER_PROCESS = subprocess.Popen(args, cwd=directory, stdin=subprocess.DEVNULL,
+                    stdout=log, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                _WHISPER_STARTED = time.monotonic()
+                if old_process in _LOCAL_AUX_PROCESSES:
+                    _LOCAL_AUX_PROCESSES.remove(old_process)
+                _LOCAL_AUX_PROCESSES.append(_WHISPER_PROCESS)
+            print(f"[WHISPER SERVICE] Started configured backend, PID {_WHISPER_PROCESS.pid}.")
+        process = _WHISPER_PROCESS
+    if not wait:
+        return True
+    until = _WHISPER_STARTED + 8
+    while True:
+        if _is_local_port_open(host, 8080):
+            return True
+        if process.poll() is not None:
+            raise RuntimeError(f"Whisper exited with code {process.returncode}; see whisper-server.log")
+        if time.monotonic() >= until:
+            raise RuntimeError("Whisper did not open port 8080; see whisper-server.log")
+        time.sleep(.15)
+
+
 def autostart_local_services() -> bool:
     """Auto-start local llama-server (and optional Whisper/XTTS services) if configured and not yet running."""
     global _LOCAL_LLM_PROCESS, _LOCAL_LLM_STARTED_AT
     import subprocess
     create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-    # 1. Local Whisper GPU server (127.0.0.1:8080) when MIC_ENABLED=true
+    # 1. The same configured Whisper backend is supervised at startup and speech input.
     try:
-        if sentient_voice.VOICE_CONFIG.get("mic_enabled", True) and not _is_local_port_open("127.0.0.1", 8080):
-            whisper_dir = _find_aux_tool_dir("WHISPER_DIR", "whisper-gpu")
-            whisper_exe = os.path.join(whisper_dir, "build-ninja", "bin", "whisper-server.exe") if whisper_dir else ""
-            whisper_model = os.path.join(whisper_dir, "models", "ggml-large-v3-turbo-q8_0.bin") if whisper_dir else ""
-            vad_model = os.path.join(whisper_dir, "models", "ggml-silero-v6.2.0.bin") if whisper_dir else ""
-            if whisper_dir and os.path.isfile(whisper_exe) and os.path.isfile(whisper_model):
-                w_log = open(os.path.join(whisper_dir, "whisper-server.log"), "w", encoding="utf-8")
-                w_args = [
-                    whisper_exe, "-m", whisper_model,
-                    "--host", "127.0.0.1", "--port", "8080",
-                    "-dev", "0", "-l", "en", "-bs", "5", "-t", "4", "-sns",
-                ]
-                if os.path.isfile(vad_model):
-                    w_args.extend(["--vad", "-vm", vad_model])
-                proc = subprocess.Popen(
-                    w_args,
-                    cwd=whisper_dir,
-                    stdin=subprocess.DEVNULL,
-                    stdout=w_log,
-                    stderr=subprocess.STDOUT,
-                    creationflags=create_no_window,
-                )
-                _LOCAL_AUX_PROCESSES.append(proc)
-                print("[AI CORE HUB] Auto-started Whisper GPU speech-to-text server on 127.0.0.1:8080.")
-    except Exception as w_err:
-        print(f"[AI CORE WARNING] Whisper GPU autostart skipped: {w_err}")
+        _require_local_whisper(wait=False)
+    except (OSError, RuntimeError) as error:
+        print(f"[AI CORE WARNING] Whisper startup: {error}")
 
     # 2. Local XTTS Voice Clone server (127.0.0.1:8021) when VOICE_OUTPUT_ENABLED=true
     # A fresh voice_status.json before the game starts: OpenMW only sees files that exist when it launches,
@@ -6648,7 +8544,7 @@ def autostart_local_services() -> bool:
             # The mod's own voice server (tools\voice-clone, set up once with setup_voice.py). Use the first
             # folder that is actually set up, so an unpacked-but-not-yet-set-up copy never hides a working one.
             clone_dir, clone_script, clone_py = "", "", ""
-            base_dir = os.path.dirname(os.path.abspath(__file__))
+            base_dir = os.environ["SENTIENT_GAME_ROOT"]
             for cand in (
                 str(read_setting("VOICE_CLONE_DIR") or "").strip(),
                 os.path.join(base_dir, "tools", "voice-clone"),
@@ -6733,7 +8629,7 @@ def autostart_local_services() -> bool:
     if _is_local_port_open(host, port):
         return True
 
-    model_alias = LLM_CONFIG.get("local_llm_model") or "google/gemma-4-12b-qat"
+    model_alias = LLM_CONFIG.get("local_llm_model") or "google/gemma-4-e2b"
     llama_exe = _resolve_local_llm_exe()
     model_gguf = _resolve_local_llm_gguf(model_alias)
     if not llama_exe or not model_gguf:
@@ -6872,7 +8768,25 @@ def startup_model_check(api_key, model_name, fallback_model):
 
 def main():
     global should_shutdown, server_socket
+    heard_memory.start(
+        get_world_dir,
+        (str(v.get("name") or "") for v in prompt_generator.CANONICAL_NPC_LORE.values() if isinstance(v, dict)),
+        name_of=lambda npc_id: str((prompt_generator.get_canonical_npc_lore(npc_id) or {}).get("name") or ""),
+    )
+    threading.Thread(
+        target=heard_memory.cleanup_all,
+        args=(os.path.dirname(os.path.abspath(get_world_dir("cleanup_probe"))),
+              ['~/Documents/My Games/OpenMW/saves', '~/Documents/My Games/Morrowind/Saves', '%LOCALAPPDATA%/ModOrganizer/Morrowind/profiles']),
+        name="MemoryCleanup", daemon=True,
+    ).start()
     install_daemon_logging()
+    try:
+        lore_check.prepare_library(os.environ["SENTIENT_GAME_ROOT"], grounding=_GROUNDING_SELECTION)
+    except Exception as exc:
+        print(f"[AI CORE STARTUP ERROR] Required lore index: {exc}")
+        raise
+    _world_call("world engine start", _world_start)  # world-engine
+    _morrowind_mind.start_library()
     disable_windows_quickedit()
     print("[AI CORE HUB] Python Daemon starting...")
     verbose = debug_enabled()
@@ -6923,7 +8837,6 @@ def main():
     # Auto-start local model server (and optional Whisper/XTTS servers) before game IPC starts,
     # so the GPU is already loading the GGUF while OpenMW/Morrowind boots.
     autostart_local_services()
-
     # Local IPC comes up immediately; external model checks cannot hold the
     # game at "connection refused" while DNS/API calls are slow or offline.
     try:
@@ -6942,8 +8855,11 @@ def main():
         )
         startup_check.start()
     
-    pregen_listener = threading.Thread(target=batch_pregen_worker, args=(api_key, model_name, lightweight_model), daemon=True)
-    pregen_listener.start()
+    if LLM_CONFIG.get("game_data_bios"):
+        print("[AI CORE PREGEN] NPC bios use game records only (0 model requests).")
+    else:
+        pregen_listener = threading.Thread(target=batch_pregen_worker, args=(api_key, model_name, lightweight_model), daemon=True)
+        pregen_listener.start()
     
     try:
         while not should_shutdown:

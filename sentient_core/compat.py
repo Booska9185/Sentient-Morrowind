@@ -120,10 +120,23 @@ class LegacyRuntimeBridge:
         if command == "fork":
             source_world_id = _safe(raw.get("old_world_id", raw.get("oldWorldId", "")), "")
             world_id = _safe(raw.get("new_world_id", raw.get("newWorldId", world_id)), world_id)
-        elif command in {"save_game", "load_game"} and parent_world_id:
-            # MWSE/OpenMW provide the previous active session/save as the
-            # parent.  Clone it before opening the new world directory.
+        elif command in {"save_game", "save_checkpoint", "quicksave"} and parent_world_id:
+            # An explicit active parent is valid when freezing a new checkpoint.
             source_world_id = parent_world_id
+        elif command in {"load_game", "quickload"}:
+            # This recorder precedes the legacy handler. A named active session is not a saved checkpoint.
+            exact_parent = raw.get("parent_world_id", raw.get("parentWorldId", ""))
+            if parent_world_id and parent_world_id not in (".", "..") and exact_parent == parent_world_id:
+                marker = self._canonical_db_path(parent_world_id).parent / ".frozen"
+                try:
+                    if marker.read_text(encoding="utf-8").strip() == "locked":
+                        source_world_id = parent_world_id
+                except (OSError, UnicodeError):
+                    pass
+            if not source_world_id:
+                # A stale timeline alias must not silently reinstate the rejected parent.
+                for key in ("parent_world_id", "parentWorldId", "timeline_id", "session_id"):
+                    raw.pop(key, None)
         if source_world_id:
             self._clone_canonical_db(source_world_id, world_id)
         timeline_id = _safe(
@@ -178,10 +191,25 @@ class LegacyRuntimeBridge:
                 except LookupError:
                     pass
         core_scene = self._shadow_scene(normalized, store.active_timeline_id)
-        event = store.append_event(EventEnvelope(
-            event_id=event_id, timeline_id=store.active_timeline_id, event_type=event_type,
-            payload={"engine": selected_engine, "contract": normalized, "core_scene": core_scene},
-        ))
+        try:
+            active_tl = store.active_timeline_id
+        except LookupError:
+            try:
+                store.create_branch(branch_id=timeline_id, source_timeline_id='default', source_sequence=0)
+            except Exception:
+                pass
+            active_tl = timeline_id
+        try:
+            event = store.append_event(EventEnvelope(
+                event_id=event_id, timeline_id=active_tl, event_type=event_type,
+                payload={"engine": selected_engine, "contract": normalized, "core_scene": core_scene},
+            ))
+        except LookupError:
+            store.create_branch(branch_id=active_tl, source_timeline_id=store.root_timeline_id if hasattr(store, 'root_timeline_id') else 'default', source_sequence=0)
+            event = store.append_event(EventEnvelope(
+                event_id=event_id, timeline_id=active_tl, event_type=event_type,
+                payload={"engine": selected_engine, "contract": normalized, "core_scene": core_scene},
+            ))
         if command in {"save_game", "save_checkpoint", "quicksave"}:
             default_name = command if command in {"save_checkpoint", "quicksave"} else raw.get("world_id", command)
             name = _safe(raw.get("save_id") or default_name, command)

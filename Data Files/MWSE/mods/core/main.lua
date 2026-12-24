@@ -68,6 +68,7 @@ local gameplayCfgMWSE = {
     text_input_enabled      = true,
     dialogue_chat_voice     = true,
     mic_ready_icon          = true,
+    radiant_rest_enabled    = true,
     show_active_npc_name    = true,
     generated_names_enabled = true,
     creature_speech         = "all",
@@ -1102,8 +1103,8 @@ local function serializeNearbyEntities(env)
                 local obj = ref.object
                 local mob = ref.mobile
                 if isActor and obj then
-                    extraFields = extraFields .. string.format(', "instance_id": "%s", "in_combat": %s',
-                        escapeJSON(ref.id or obj.id), jsonBool(mob ~= nil and mob.inCombat == true))
+                    extraFields = extraFields .. string.format(', "instance_id": "%s", "raw_id": "%s", "in_combat": %s',
+                        escapeJSON(ref.id or obj.id), escapeJSON(obj.id or ""), jsonBool(mob ~= nil and mob.inCombat == true))
                     local hpCur = (mob and mob.health) and math.floor(mob.health.current or 0) or 0
                     local hpBase = (mob and mob.health) and math.floor(mob.health.base or 0) or 0
                     local mpCur = (mob and mob.magicka) and math.floor(mob.magicka.current or 0) or 0
@@ -2019,10 +2020,13 @@ local SUB_BLOCK_ID = tes3ui.registerID("Sentient_Subtitle_Block")
 local SUB_LABEL_ID = tes3ui.registerID("Sentient_Subtitle_Label")
 
 local function isLivingNPCOrCreature(ref)
-    if not ref or ref == tes3.player or not ref.object then return false end
-    local ot = ref.object.objectType
+    if not ref or ref == tes3.player then return false end
+    local ok, object = pcall(function() return ref.object end)
+    if not ok or not object then return false end
+    local ot = object.objectType
     if ot ~= tes3.objectType.npc and ot ~= tes3.objectType.creature then return false end
-    return ref.mobile and not ref.mobile.isDead
+    local mobile = ref.mobile
+    return mobile ~= nil and not mobile.isDead
 end
 
 -- How far a conversation partner can drift before the mod lets go of them.
@@ -2107,87 +2111,108 @@ local function findNearbyActorByNameOrId(nameOrId)
     return matched
 end
 
-local STATUS_ICON_ID = tes3ui.registerID("SentientStatusIcon")
-local currentMWSEStatusIconKey = nil
-local MWSE_STATUS_ICON_PATHS = {
-    mic_active = "Textures\\sentient_morrowind\\smw_mic_active.tga",
-    mic_armed  = "Textures\\sentient_morrowind\\smw_mic_armed.tga",
-    listen     = "Textures\\sentient_morrowind\\smw_listen.tga",
-    think      = "Textures\\sentient_morrowind\\smw_think.tga",
-}
-
 local STATUS_LABEL_ID = tes3ui.registerID("Sentient_StatusLabel")
+SX.statusBlockId = tes3ui.registerID("Sentient_StatusBlock")
+SX.statusMenuId = tes3ui.registerID("MenuMulti")
 
 local function destroyMWSEStatusIcon()
-    currentMWSEStatusIconKey = nil
-    local multi = tes3ui.findMenu(tes3ui.registerID("MenuMulti"))
-    if multi then
-        local changed = false
-        for _, id in ipairs({ STATUS_ICON_ID, STATUS_LABEL_ID }) do
-            local existing = multi:findChild(id)
-            if existing then
-                existing:destroy()
-                changed = true
-            end
-        end
-        if changed then multi:updateLayout() end
+    SX.statusVisibleKey = nil
+    local multi = tes3ui.findMenu(SX.statusMenuId)
+    local block = multi and multi:findChild(SX.statusBlockId)
+    if block then
+        block:destroy()
+        multi:updateLayout()
     end
+end
+
+function SX.statusText(now)
+    if SX.statusError and now < (SX.statusErrorUntil or 0) then
+        return SX.statusError, "error"
+    end
+    if micRecording then
+        if micReadyMWSE then return "Listening", "mic" end
+        return "Starting microphone...", "pending"
+    end
+    if isThinking and SX.statusForeground then
+        return SX.statusPhase == "voicing" and "Voicing..." or "Thinking...", "pending"
+    end
+    if SX.statusNotice and now < (SX.statusNoticeUntil or 0) then
+        return SX.statusNotice, "pending"
+    end
+end
+
+function SX.setStatusNotice(message)
+    SX.statusNotice = message
+    SX.statusNoticeUntil = socket.gettime() + 2.5
+end
+
+function SX.recordStatusError(message, quiet)
+    local clean = tostring(message or "Dialogue failed"):gsub("[%c]+", " ")
+    mwse.log("[Sentient status] %s", clean)
+    if quiet then return end
+    local now = socket.gettime()
+    if SX.statusError == clean and now - (SX.statusErrorAt or 0) < 10 then return end
+    SX.statusError = clean
+    SX.statusErrorAt = now
+    SX.statusErrorUntil = now + 4.5
+end
+
+function SX.responseStatusError(response)
+    if response.status == "provider_unavailable" then return "AI provider unavailable" end
+    if response.status == "voice_loading" then return "NPC voices are loading" end
+    if response.status ~= "error" then return nil end
+    local reasons = {
+        empty_reply = "AI returned no reply",
+        no_usable_lines = "AI returned no usable lines",
+        interlude_voice_failed = "NPC voice generation failed",
+        invalid_interlude_reply = "AI returned an invalid bark",
+        invalid_interlude_count = "AI did not return three bark replies",
+        world_engine_failed = "Dialogue world data failed",
+        dm_director_failed = "Dialogue director failed",
+    }
+    return reasons[response.reason] or "Dialogue request failed"
 end
 
 local function updateMWSEStatusIcon()
-    if tes3.menuMode() then
-        if currentMWSEStatusIconKey ~= nil then destroyMWSEStatusIcon() end
+    local multi = tes3ui.findMenu(SX.statusMenuId)
+    local text, kind = SX.statusText(socket.gettime())
+    if not multi or not text or tes3.menuMode() then
+        if SX.statusVisibleKey then destroyMWSEStatusIcon() end
         return
     end
-    local desired, label = nil, nil
-    if micRecording then
-        if gameplayCfgMWSE.mic_ready_icon then
-            -- Only say "speak now" once the daemon confirms the mic is really recording,
-            -- so the start of what you say is never cut off.
-            if micReadyMWSE then
-                desired, label = "mic_active", "Speak now"
-            else
-                desired, label = "mic_armed", "Wait..."
-            end
-        else
-            desired = "mic_active"
-        end
-    elseif continuousMWSEListen then
-        desired = "listen"
-    elseif isThinking and (activeConversationNPC ~= nil or isListeningToConversation) then
-        desired = "think"
-    elseif micToggleActive then
-        desired = "mic_armed"
-    end
-    local key = desired and (desired .. "|" .. (label or "")) or nil
-    if key == currentMWSEStatusIconKey then return end
-    destroyMWSEStatusIcon()
-    if not desired then return end
-    local path = MWSE_STATUS_ICON_PATHS[desired]
-    if not path then return end
-    local multi = tes3ui.findMenu(tes3ui.registerID("MenuMulti"))
-    if not multi then return end
-    pcall(function()
-        local icon = multi:createImage({ id = STATUS_ICON_ID, path = path })
-        icon.scaleMode = true
-        icon.width = 38
-        icon.height = 38
-        icon.absolutePosAlignX = 0.965
-        icon.absolutePosAlignY = 0.055
-        icon.consumeMouseEvents = false
-        if label then
-            local lbl = multi:createLabel({ id = STATUS_LABEL_ID, text = label })
-            lbl.absolutePosAlignX = 0.965
-            lbl.absolutePosAlignY = 0.115
-            lbl.color = (label == "Speak now") and { 0.45, 0.95, 0.45 } or { 0.75, 0.72, 0.66 }
-            lbl.consumeMouseEvents = false
-        end
+    local key = kind .. "|" .. text
+    if SX.statusVisibleKey == key and multi:findChild(SX.statusBlockId) then return end
+    local ok, err = pcall(function()
+        destroyMWSEStatusIcon()
+        local block = multi:createRect({ id = SX.statusBlockId, color = { 0.05, 0.04, 0.03 } })
+        block.alpha = 0.68
+        block.autoWidth = true
+        block.autoHeight = true
+        block.paddingLeft = 10
+        block.paddingRight = 10
+        block.paddingTop = 4
+        block.paddingBottom = 4
+        block.absolutePosAlignX = 0.5
+        block.absolutePosAlignY = 0.56
+        block.consumeMouseEvents = false
+        local label = block:createLabel({ id = STATUS_LABEL_ID, text = text })
+        label.consumeMouseEvents = false
+        label.color = kind == "error" and { 1.0, 0.63, 0.47 }
+            or (kind == "mic" and { 0.69, 0.95, 0.72 } or { 0.96, 0.85, 0.62 })
         multi:updateLayout()
-        currentMWSEStatusIconKey = key
+        SX.statusVisibleKey = key
     end)
+    if not ok and not SX.statusLayoutReported then
+        SX.statusLayoutReported = true
+        mwse.log("[Sentient status ERROR] Failed to render indicator: %s", tostring(err))
+    end
 end
 
 local function destroySubtitle()
+    if activeSubtitleVisible and SX.lastSubtitleHadNpcVoice then
+        SX.micEarliestCapture = socket.gettime() + 0.45
+    end
+    SX.lastSubtitleHadNpcVoice = false
     activeSubtitleVisible = false
     activeSubtitleNoStage = false
     local multi = tes3ui.findMenu(tes3ui.registerID("MenuMulti"))
@@ -2230,44 +2255,33 @@ local function renderSubtitle(speaker, text, isPlayer)
     -- Convert to the game's codepage so non-English (e.g. Cyrillic) replies display correctly.
     local line = toGameText(tostring(speaker or "NPC") .. ": " .. tostring(text or ""))
     local multi = tes3ui.findMenu(tes3ui.registerID("MenuMulti"))
-    if not multi then
-        tes3.messageBox("%s", line)
-        activeSubtitleVisible = true
-        return
+    if not multi then error("cannot display subtitle: Morrowind HUD is missing", 0) end
+    local block = multi:createRect({ id = SUB_BLOCK_ID, color = { 0.0, 0.0, 0.0 } })
+    block.alpha = 0.58
+    block.autoWidth = true
+    block.autoHeight = true
+    block.paddingLeft = 14
+    block.paddingRight = 14
+    block.paddingTop = 7
+    block.paddingBottom = 7
+    block.absolutePosAlignX = 0.5
+    block.absolutePosAlignY = 0.86
+    block.flowDirection = "top_to_bottom"
+    block.childAlignX = 0.5
+    block.consumeMouseEvents = false
+    local textCol = isPlayer and { 0.96, 0.84, 0.45 } or { 0.95, 0.90, 0.78 }
+    local wrappedLines = wrapMWSESubtitleLines(line, 76)
+    for i, wLine in ipairs(wrappedLines) do
+        local lbl = block:createLabel({
+            id = (i == 1) and SUB_LABEL_ID or nil,
+            text = wLine,
+        })
+        lbl.color = textCol
+        lbl.consumeMouseEvents = false
     end
-    local ok = pcall(function()
-        local block = multi:createRect({ id = SUB_BLOCK_ID, color = { 0.0, 0.0, 0.0 } })
-        block.alpha = 0.58
-        block.autoWidth = true
-        block.autoHeight = true
-        block.paddingLeft = 14
-        block.paddingRight = 14
-        block.paddingTop = 7
-        block.paddingBottom = 7
-        block.absolutePosAlignX = 0.5
-        block.absolutePosAlignY = 0.86
-        block.flowDirection = "top_to_bottom"
-        block.childAlignX = 0.5
-        block.consumeMouseEvents = false
-
-        local textCol = isPlayer and { 0.96, 0.84, 0.45 } or { 0.95, 0.90, 0.78 }
-        local wrappedLines = wrapMWSESubtitleLines(line, 76)
-        for i, wLine in ipairs(wrappedLines) do
-            local lbl = block:createLabel({
-                id = (i == 1) and SUB_LABEL_ID or nil,
-                text = wLine,
-            })
-            lbl.color = textCol
-            lbl.consumeMouseEvents = false
-        end
-        block:updateLayout()
-        multi:updateLayout()
-        activeSubtitleVisible = true
-    end)
-    if not ok then
-        tes3.messageBox("%s", line)
-        activeSubtitleVisible = true
-    end
+    block:updateLayout()
+    multi:updateLayout()
+    activeSubtitleVisible = true
 end
 
 -- References that are voicing a Sentient line right now. Clearing the subtitle queue must
@@ -2322,34 +2336,20 @@ local function playMWSEVoice(speakerRef, audioFile)
     if not audioFile or audioFile == "" then return end
     local relPath = audioFile:gsub("^Sound[/\\]", ""):gsub("^sound[/\\]", ""):gsub("/", "\\")
     relPath = SX.lipVoicePath(relPath)
-    local targetRef = speakerRef or tes3.player
-    local okSay = false
-    pcall(function()
-        if targetRef and targetRef ~= tes3.player then
-            tes3.say({
-                reference = targetRef,
-                soundPath = relPath,
-            })
-            okSay = true
-            SX.voicedRefs[targetRef] = true
-            pcall(SX.logLipLevels, targetRef, relPath)
-        end
-    end)
-    if not okSay then
-        local okSound = false
-        pcall(function()
-            tes3.playSound({
-                reference = targetRef,
-                soundPath = relPath,
-            })
-            okSound = true
-            if targetRef then SX.voicedRefs[targetRef] = true end
-        end)
-        if not okSound then
-            pcall(function()
-                sendFireAndForget(string.format('{"command":"play_host_audio","audio_file":"%s"}', escapeJSON(audioFile)))
-            end)
-        end
+    if not speakerRef then error("cannot play voice: no speaker for " .. relPath, 0) end
+    local params = { reference = speakerRef, soundPath = relPath }
+    local result
+    if speakerRef == tes3.player then
+        result = tes3.playSound(params)
+    else
+        result = tes3.say(params)
+    end
+    if result == false then error("engine rejected voice " .. relPath, 0) end
+    SX.voicedRefs[speakerRef] = true
+    if speakerRef ~= tes3.player then
+        SX.lastSubtitleHadNpcVoice = true
+        local ok, err = pcall(SX.logLipLevels, speakerRef, relPath)
+        if not ok then mwse.log("[Sentient lip-sync ERROR] %s: %s", relPath, tostring(err)) end
     end
 end
 
@@ -2359,7 +2359,304 @@ local streamedSentenceCount = 0
 local nextListenContinueAt = 0
 local listenSceneRound = 0
 
-local function stageMWSEConversationActors(speakerRef)
+-- Temporary travel belongs only to ordinary wanderers, never a quest route.
+SX.meet = {}
+SX.staged = {}
+
+-- One physical readiness check for both route arrival and radiant playback.
+function SX.meetGroupPosition(ref, anchor)
+    return ref and anchor and ref.cell == anchor.cell
+        and math.abs(ref.position.z - anchor.position.z) <= 80
+        and (ref.position - anchor.position):length() <= 300
+end
+
+function SX.atMeetDestination(ref, walk, anchor)
+    return (ref.position - walk.dest):length() <= 48
+        and (not anchor or SX.meetGroupPosition(ref, anchor))
+end
+
+function SX.meetDestination(ref, anchor, crowd, gap, dist, avoid)
+    if not anchor or not ref.cell or ref.cell ~= anchor.cell or dist <= 1 then return end
+    local center = anchor.position
+    local wanted = center + gap * (155 / dist)
+    local barriers = SX.castClosedDoors and SX.castClosedDoors(ref.cell, ref.position, dist + 300) or {}
+    local function freeSpot(pos)
+        if avoid and (pos - avoid):length() < 55 then return false end
+        -- Keep automatic meeting spots in the existing playback envelope where
+        -- a choice exists, without moving the anchor or increasing hearing range.
+        local gather = SX.radiantGather
+        if gather and gather.refs and anchor == gather.refs[1] and tes3.player
+           and sharesPlayerSpaceMWSE(anchor) and (pos - tes3.player.position):length() > SX.HEAR_RANGE + 250 then
+            return false
+        end
+        for _, member in ipairs(crowd or {}) do
+            if member ~= ref then
+                local pending = SX.meet[member]
+                local occupied = pending and not pending.returning and pending.dest or member.position
+                if occupied and (occupied - pos):length() < 100 then return false end
+            end
+        end
+        return not (SX.castDoorSeparates and SX.castDoorSeparates(ref.position, pos, barriers))
+    end
+    local best, bestScore
+    local grid = ref.cell.pathGrid
+    if grid and grid.isLoaded then
+        for _, node in ipairs(grid.nodes or {}) do
+            local p = node.position
+            local fromAnchor = (p - center):length()
+            if fromAnchor >= 105 and fromAnchor <= 260 and math.abs(p.z-center.z) <= 80
+               and node.connectedNodes and #node.connectedNodes > 0 and freeSpot(p) then
+                local score = (wanted - p):length()
+                if not bestScore or score < bestScore then best,bestScore = p,score end
+            end
+        end
+    end
+    if best then return best:copy(), "pathgrid" end
+    if not avoid and freeSpot(wanted) then return wanted, "offset" end
+end
+
+function SX.meetBudget(distance)
+    -- These are seconds of simulation, not wall time spent in menus or alt-tabbed.
+    return math.max(22, math.min(60, 10 + distance / 30))
+end
+
+function SX.resetMeetLeg(walk, ref, now)
+    local distance = (ref.position - walk.dest):length()
+    walk.deadline = now + SX.meetBudget(distance)
+    walk.progressAt = now
+    walk.progressPos = ref.position:copy()
+    walk.legStartPos = ref.position:copy()
+    walk.stopReason = nil
+end
+
+function SX.meetLegFailure(walk, ref, now, arrived)
+    if arrived then return nil end
+    if (ref.position - walk.progressPos):length() >= 24 then
+        walk.progressPos = ref.position:copy()
+        walk.progressAt = now
+    end
+    if now >= walk.deadline then return "travel time exhausted" end
+    if now - walk.progressAt >= 12 then return "no movement for 12 seconds" end
+end
+
+function SX.beginMeet(ref, anchor, crowd)
+    if ref == anchor or not anchor or anchor == tes3.player or ref.cell ~= anchor.cell then return end
+    local gap = ref.position - anchor.position
+    local dist = gap:length()
+    if dist <= 220 then return "already close", dist end
+    local planner = ref.mobile.aiPlanner
+    local package = planner and planner:getActivePackage()
+    if not package or package.type ~= tes3.aiPackage.wander then return "AI package " .. tostring(package and package.type), dist end
+    local packages = planner.packages
+    for i = 1, 32 do
+        if packages[i] and packages[i] ~= package then return "multiple AI packages", dist end
+    end
+    local idle = {}
+    for i = 1, 8 do idle[i] = package.idles[i].chance end
+    local dest, route = SX.meetDestination(ref, anchor, crowd, gap, dist)
+    if not dest then return "no clear meeting spot", dist end
+    local walk = { handle = tes3.makeSafeObjectHandle(ref), home = ref.position:copy(),
+        cell = ref.cell, dest = dest,
+        routine = {range = package.distance, duration = package.duration,
+                   time = package.hourOfDay, idles = idle, reset = package.isReset} }
+    local now = SX.meetClock or 0
+    SX.resetMeetLeg(walk, ref, now)
+    tes3.setAITravel{ reference = ref, destination = walk.dest }
+    SX.meet[ref] = walk
+    return string.format("travel issued (%s, %.0fs budget, %.0f/%.0f/%.0f)", route,
+        walk.deadline - now, dest.x, dest.y, dest.z), dist
+end
+
+function SX.retryMeetLeg(walk, ref, now, gather, reason)
+    local anchor = gather.refs[1]
+    local gap = ref.position - anchor.position
+    -- Look for another real node, never send the actor to an unverified offset on a retry.
+    local dest, route = SX.meetDestination(ref, anchor, gather.refs, gap, gap:length(), walk.dest)
+    walk.previousDest = walk.dest
+    walk.dest = dest or walk.dest
+    walk.started = false
+    walk.gathered = false
+    SX.resetMeetLeg(walk, ref, now)
+    tes3.setAITravel{reference = ref, destination = walk.dest}
+    mwse.log("[Sentient] Approach retry, same scene: %s (%s; %s; actor %.0f/%.0f/%.0f; destination %.0f/%.0f/%.0f; %.0f to group)",
+        getCleanNameForDisplay(ref), reason, route or "same destination",
+        ref.position.x, ref.position.y, ref.position.z, walk.dest.x, walk.dest.y, walk.dest.z, gap:length())
+end
+
+function SX.updateMeet(key, walk, present, saving)
+    local ref = walk.handle:valid() and walk.handle:getObject()
+    if not ref or not ref.mobile or ref.mobile.isDead then SX.meet[key] = nil return end
+    local planner = ref.mobile.aiPlanner
+    local pkg = planner and planner:getActivePackage()
+    if pkg and pkg.type ~= tes3.aiPackage.travel and pkg.type ~= tes3.aiPackage.wander then
+        SX.meet[key] = nil
+        return
+    end
+    -- setAITravel submits a configuration. The planner can still report the
+    -- previous package until it adopts that configuration on its AI update.
+    if pkg and pkg.type == tes3.aiPackage.travel then
+        if (pkg.destination - walk.dest):length() <= 1 then
+            if not walk.started then
+                mwse.log("[Sentient] Travel active: %s", getCleanNameForDisplay(ref))
+                walk.started = true
+                walk.previousDest = nil
+            end
+        elseif not walk.previousDest or (pkg.destination - walk.previousDest):length() > 1 then
+            SX.meet[key] = nil -- another script owns the new destination
+            return
+        end
+    end
+    local remaining = (ref.position - walk.dest):length()
+    local gather = SX.radiantGather
+    local anchor = not walk.returning and present and gather and gather.refs and gather.refs[1] or nil
+    local arrived = SX.atMeetDestination(ref, walk, anchor)
+    local now = SX.meetClock or 0
+    local failure
+    if walk.returning or not walk.gathered then
+        failure = SX.meetLegFailure(walk, ref, now, arrived)
+    end
+    local retrying = false
+    if gather and gather.refs and not gather.started and present then
+        for _, actor in ipairs(gather.refs) do
+            if ref == actor then retrying = true; break end
+        end
+    end
+    local travelEnded = walk.started and not arrived and (not pkg or pkg.type ~= tes3.aiPackage.travel)
+    local lostSpot = retrying and walk.gathered and (remaining > 70 or not SX.meetGroupPosition(ref, anchor))
+    local wrongSpot = retrying and remaining <= 48 and not arrived
+    local retryReason = failure or (wrongSpot and "waypoint no longer near the group")
+        or (travelEnded and "engine travel ended early") or (lostSpot and "left meeting spot")
+    if retrying and retryReason and not walk.returning and not saving and ref.cell == walk.cell
+       and not ref.mobile.inCombat and gather.refs[1].cell == walk.cell then
+        SX.retryMeetLeg(walk, ref, now, gather, retryReason)
+        return
+    end
+    if saving or ref.cell ~= walk.cell or ref.mobile.inCombat or (walk.returning and (arrived or failure)) then
+        if walk.returning and arrived then
+            mwse.log("[Sentient] Travel returned home: %s", getCleanNameForDisplay(ref))
+        elseif walk.returning and failure then
+            mwse.log("[Sentient] Return stopped; routine restored: %s (%s)", getCleanNameForDisplay(ref), failure)
+        end
+        walk.routine.reference = ref
+        tes3.setAIWander(walk.routine)
+        SX.meet[key] = nil
+    elseif not walk.returning and (not present or failure
+            or (walk.started and not arrived and (not pkg or pkg.type ~= tes3.aiPackage.travel))) then
+        local reason = failure or (present and "engine travel ended early" or "scene ended")
+        if present then
+            mwse.log("[Sentient] Approach stopped: %s (%s, %.0f units left)", getCleanNameForDisplay(ref), reason, remaining)
+        end
+        if (ref.position - walk.home):length() <= 48 then
+            walk.routine.reference = ref
+            tes3.setAIWander(walk.routine)
+            SX.meet[key] = nil
+            return
+        end
+        walk.returning = true
+        walk.started = false
+        walk.previousDest = walk.dest
+        walk.dest = walk.home
+        SX.resetMeetLeg(walk, ref, now)
+        walk.stopReason = reason
+        tes3.setAITravel{reference = ref, destination = walk.home}
+        mwse.log("[Sentient] Travel returning home: %s", getCleanNameForDisplay(ref))
+    elseif arrived then
+        if not walk.gathered then
+            local movement = walk.legStartPos and (ref.position - walk.legStartPos):length() or 0
+            local travelled = walk.home and (ref.position - walk.home):length() or movement
+            local fromAnchor = anchor and (ref.position - anchor.position):length() or 0
+            local status = movement >= 24 and "Travel arrived" or "Already in position"
+            mwse.log("[Sentient] %s: %s (%.0f moved this leg, %.0f from start, %.0f from group, %.0f from waypoint)",
+                status, getCleanNameForDisplay(ref), movement, travelled, fromAnchor, remaining)
+        end
+        walk.gathered = true
+    end
+end
+
+-- Hold an automatic scene as a group: the first speaker being nearby is not
+-- evidence that the other participants have reached their places.
+function SX.radiantGatherReady(now)
+    local gather = SX.radiantGather
+    if not gather then return true end
+    if gather.invalid then return false, "not all cast members resolved" end
+    local refs = gather.refs
+    if not refs then
+        if now >= gather.deadline then return false, "no cast announced" end
+        return false
+    end
+    local anchor = refs[1]
+    for _, ref in ipairs(refs) do
+        if not isLivingNPCOrCreature(ref) then
+            return false, "cast member no longer alive: " .. getCleanNameForDisplay(ref)
+        end
+        -- A temporary interruption does not uncast the scene.
+        if not sharesPlayerSpaceMWSE(ref) or ref.mobile.inCombat then return false end
+        if ref ~= anchor and not gather.started then
+            local walk = SX.meet[ref]
+            local ready = SX.meetGroupPosition(ref, anchor)
+                and ((walk and not walk.returning and walk.gathered and (ref.position - walk.dest):length() <= 70)
+                or (not walk and (ref.position - anchor.position):length() <= 220))
+            if not ready then return false end
+        end
+    end
+    -- Use the exact same audibility rule as the per-line playback code. A listener
+    -- stepping away pauses the existing queue, rather than discarding or re-generating it.
+    for _, ref in ipairs(refs) do
+        if not SX.lineAudible({actorRef = ref}, nil) then
+            if not gather.waitingForEarshot then
+                gather.waitingForEarshot = true
+                mwse.log("[Sentient] Holding the same scene: %s is %.0f units from the listener.",
+                    getCleanNameForDisplay(ref), (ref.position - tes3.player.position):length())
+            end
+            return false
+        end
+    end
+    if gather.waitingForEarshot then
+        gather.waitingForEarshot = nil
+        mwse.log("[Sentient] Listener back in range; continuing the same queued scene.")
+    end
+    return true
+end
+
+function SX.finishMeetFrame(present, saving)
+    for key, walk in pairs(SX.meet) do
+        local ok, err = pcall(SX.updateMeet, key, walk, present[key], saving)
+        if not ok then
+            SX.meet[key] = nil
+            mwse.log("[Sentient] Conversation travel: %s", tostring(err))
+        end
+    end
+    SX.staged = present
+end
+
+-- Bearings follow MWSE's facing convention: zero points along +Y.
+function SX.sceneYawArc(from, to)
+    return (to - from + math.pi) % (2 * math.pi) - math.pi
+end
+
+function SX.groupAddressYaw(speaker, participants)
+    local x,y,count = 0,0,0
+    local nearest,nearestDist
+    for _, other in ipairs(participants) do
+        if other ~= speaker and other ~= tes3.player and other.cell == speaker.cell
+           and isLivingNPCOrCreature(other) and not other.mobile.inCombat then
+            local dx = other.position.x - speaker.position.x
+            local dy = other.position.y - speaker.position.y
+            local length = math.sqrt(dx * dx + dy * dy)
+            if length > 10 then
+                x,y,count = x + dx / length, y + dy / length, count + 1
+                if not nearestDist or length < nearestDist then
+                    nearest,nearestDist = math.atan2(dx,dy),length
+                end
+            end
+        end
+    end
+    if count == 0 then return nil end
+    if x*x + y*y < (count*0.25)^2 then return nearest end
+    return math.atan2(x,y)
+end
+
+local function stageMWSEConversationActors(speakerRef, settleSpeaker)
     local isEavesdrop = (activeConversationNPC == nil)
     local participants = {}
     local seen = {}
@@ -2373,25 +2670,44 @@ local function stageMWSEConversationActors(speakerRef)
         add(activeConversationNPC)
         add(tes3.player)
     end
-    for _, r in ipairs(activeRadiantNPCs or {}) do add(r) end
-    for _, r in ipairs(currentListeningToConversationNPCs or {}) do add(r) end
-    if speakerRef and ((not isEavesdrop) or speakerRef ~= tes3.player) then add(speakerRef) end
+    local gather = isEavesdrop and not isListeningToConversation and SX.radiantGather or nil
+    if gather and not gather.refs then return 0 end -- the director has not announced this cast
+    local gathering = gather and not gather.started
+    for _, r in ipairs((gather and gather.refs) or activeRadiantNPCs or {}) do add(r) end
+    if gather then
+        -- lastHeardMWSEActor can belong to the previous scene. It is a talk
+        -- target hint, never authority to add a new actor to this cast.
+        if not (speakerRef and seen[speakerRef]) then speakerRef = participants[1] end
+    else
+        for _, r in ipairs(currentListeningToConversationNPCs or {}) do add(r) end
+        if speakerRef and ((not isEavesdrop) or speakerRef ~= tes3.player) then add(speakerRef) end
+    end
 
+    local previous = SX.staged
+    SX.finishMeetFrame(seen, false)
+    local speakerError = 0
+    local groupYaw = gather and speakerRef and seen[speakerRef] and SX.groupAddressYaw(speakerRef, participants)
     for _, ref in ipairs(participants) do
         if ref ~= tes3.player and ref.mobile and not ref.mobile.isDead and not ref.mobile.inCombat then
-            pcall(function()
-                -- Hold walking flags and native MACT movement impulses while actively conversing
-                ref.mobile.isMovingForward = false
-                ref.mobile.isMovingBack    = false
-                ref.mobile.isMovingLeft    = false
-                ref.mobile.isMovingRight   = false
-                ref.mobile.impulseForward  = 0
-                ref.mobile.impulseSideward = 0
-                ref.mobile.movementFlags   = 0
-                if ref.mobile.actionData then
-                    ref.mobile.actionData.walkDestination = ref.position:copy()
+            local canStage = isEavesdrop and not previous[ref]
+            if gathering and ref ~= participants[1] and not SX.meet[ref]
+               and ref.cell == participants[1].cell and (ref.position - participants[1].position):length() > 220 then
+                local now = SX.meetClock or 0
+                gather.nextRestage = gather.nextRestage or {}
+                if now >= (gather.nextRestage[ref] or 0) then
+                    canStage = true
+                    gather.nextRestage[ref] = now + 4
                 end
-
+            end
+            if canStage and not SX.meet[ref] then
+                local ok, result, dist = pcall(SX.beginMeet, ref, participants[1], participants)
+                if result then
+                    mwse.log("[Sentient] Travel %s -> %s (%.0f): %s%s", getCleanNameForDisplay(ref),
+                        getCleanNameForDisplay(participants[1]), dist or 0, ok and "" or "error ", tostring(result))
+                end
+            end
+            local walk = SX.meet[ref]
+            if not walk or (walk.gathered and not walk.returning) then
                 -- Turn toward current speaker (during eavesdropping, NEVER turn to face the hidden/undetected player)
                 local lookAt = speakerRef
                 if isEavesdrop and lookAt == tes3.player then
@@ -2408,17 +2724,255 @@ local function stageMWSEConversationActors(speakerRef)
                         lookAt = tes3.player
                     end
                 end
-                if lookAt and lookAt.position and ref.position then
+                local targetYaw = (ref == speakerRef) and groupYaw or nil
+                if not targetYaw and lookAt and lookAt.position and ref.position and lookAt.cell == ref.cell then
                     local dx = lookAt.position.x - ref.position.x
                     local dy = lookAt.position.y - ref.position.y
-                    if (dx * dx + dy * dy) > 100 then
-                        local targetYaw = math.atan2(dx, dy)
-                        ref.orientation = tes3vector3.new(ref.orientation.x, ref.orientation.y, targetYaw)
+                    if (dx * dx + dy * dy) > 100 then targetYaw = math.atan2(dx,dy) end
+                end
+                if targetYaw then
+                    local yaw = ref.facing
+                    local arc = SX.sceneYawArc(yaw, targetYaw)
+                    local step = (SX.frameSeconds or 0) * math.pi * 1.5
+                    if ref == speakerRef and groupYaw then
+                        speakerError = math.abs(arc)
+                        if settleSpeaker and speakerError > math.rad(24) then
+                            ref.facing = targetYaw
+                            speakerError = 0
+                        end
+                    end
+                    if speakerError ~= 0 or not (ref == speakerRef and groupYaw and settleSpeaker) then
+                        if math.abs(arc) > 0.01 and step > 0 then
+                            ref.facing = SX.sceneYawArc(0, yaw + math.max(-step, math.min(step, arc)))
+                        end
                     end
                 end
-            end)
+            end
         end
     end
+    return speakerError
+end
+
+-- Vanilla greeting / idle-voice mute while Sentient lines play. Morrowind only greets or plays idle
+-- voice when the actor's Hello AI setting is above 0 (same gate as OpenMW actors.cpp 428/524), so it
+-- is set to 0 for actors near the player and the exact old value is put back afterwards.
+SX.chatterSaved = SX.chatterSaved or {}
+function SX.muteChatter()
+    local ok, err = pcall(function()
+        for _, mob in pairs(tes3.findActorsInProximity({ reference = tes3.player, range = 3000 })) do
+            local actorOk, actorErr = pcall(function()
+                local ref = mob ~= tes3.mobilePlayer and mob.reference
+                if ref and SX.chatterSaved[ref] == nil then
+                    local hello = mob.hello
+                    mob.hello = 0
+                    SX.chatterSaved[ref] = hello
+                end
+            end)
+            if not actorOk then mwse.log("[Sentient] chatter mute skipped an actor: %s", tostring(actorErr)) end
+        end
+    end)
+    if not ok then mwse.log("[Sentient] chatter mute failed: %s", tostring(err)) end
+end
+function SX.restoreChatter()
+    local saved = SX.chatterSaved
+    SX.chatterSaved = {}
+    for ref, hello in pairs(saved) do
+        local ok, err = pcall(function()
+            local mobile = ref.mobile
+            if mobile then mobile.hello = hello end
+        end)
+        -- An expired MWSE reference can throw even when reading its ID.
+        if not ok then mwse.log("[Sentient] chatter restore skipped an unloaded actor: %s", tostring(err)) end
+    end
+end
+
+function SX.finishSubtitleTimer()
+    local handle = subtitleTimer
+    subtitleTimer = nil
+    SX.lastSubNow = nil
+    if handle then handle:cancel() end
+    SX.restoreChatter()
+end
+
+
+-- All pages belong to the same queued line. Audio, staging and history still start once.
+function SX.makeSubtitlePages(text, speaker)
+    local pages, current, words = {}, "", 0
+    local width = math.max(76, 116 - math.min(#tostring(speaker or ""), 40))
+    local function flush()
+        if current == "" then return end
+        pages[#pages+1] = {text=current, weight=words}
+        current, words = "", 0
+    end
+    for word in tostring(text or ""):gmatch("%S+") do
+        if current ~= "" and #current + #word + 1 > width then flush() end
+        current = current == "" and word or current .. " " .. word
+        local punct = word:match("[.!?][\"']*$") ~= nil
+        words = words + 1 + (punct and 0.65 or 0)
+        if punct and #current >= 50 then flush() end
+    end
+    flush()
+    if #pages == 0 then return {{text=tostring(text or ""), weight=1}} end
+    return pages
+end
+
+function SX.startSubtitlePages(item, startAt, soundSpan)
+    local pages = SX.makeSubtitlePages(item.text, item.speaker)
+    local total, walked = 0, 0
+    for _, page in ipairs(pages) do total = total + page.weight end
+    for _, page in ipairs(pages) do
+        page.at = walked * soundSpan / math.max(1, total)
+        walked = walked + page.weight
+    end
+    SX.activeSubtitlePages = {pages=pages, at=startAt, current=1, speaker=item.speaker, isPlayer=item.isPlayer}
+    return pages[1].text
+end
+
+function SX.advanceSubtitlePage(now)
+    local state = SX.activeSubtitlePages
+    if not state then return end
+    local i = state.current
+    while state.pages[i+1] and now - state.at >= state.pages[i+1].at do
+        i = i + 1
+    end
+    if i ~= state.current then
+        state.current = i
+        local noStage = activeSubtitleNoStage
+        renderSubtitle(state.speaker, state.pages[i].text, state.isPlayer)
+        activeSubtitleNoStage = noStage
+    end
+end
+
+function SX.subtitleTick()
+    local now = socket.gettime()
+    local prevNow = SX.lastSubNow or now
+    SX.lastSubNow = now
+    local delta = math.max(0, now - prevNow)
+    local vanillaDialogueOpen = (not mwseDialogueChatActive)
+        and tes3ui.findMenu(tes3ui.registerID("MenuDialog")) ~= nil
+    if tes3.menuMode() and (not mwseDialogueChatActive) and (not vanillaDialogueOpen) then
+        if activeSubtitleEnd > 0 then activeSubtitleEnd = activeSubtitleEnd + delta end
+        if SX.activeSubtitlePages then SX.activeSubtitlePages.at = SX.activeSubtitlePages.at + delta end
+        if (SX.voiceHardEnd or 0) > 0 then SX.voiceHardEnd = SX.voiceHardEnd + delta end
+        return
+    end
+    if now >= activeSubtitleEnd then
+        if not SX.voiceHardEnd or now < SX.voiceHardEnd then
+            for ref in pairs(SX.voicedRefs) do
+                local ok, speaking = pcall(function()
+                    return ref.animationData and ref.animationData.lipsyncLevel >= 0
+                end)
+                if ok and speaking and ref ~= tes3.player then return end
+            end
+        end
+        SX.voicedRefs = {}
+        SX.voiceHardEnd = 0
+        SX.activeSubtitlePages = nil
+        SX.playbackSpeaker = nil
+        destroySubtitle()
+    elseif activeSubtitleVisible then
+        SX.advanceSubtitlePage(now)
+    end
+    local item = nil
+    -- A vanilla dialogue window owns the scene: lines that are not part of a "* Chat *"
+    -- session are dropped instead of being voiced under text they do not belong to.
+    while now >= activeSubtitleEnd and (#subtitleQueue > 0) and (item == nil) do
+        local pending = subtitleQueue[1]
+        -- Keep a solicited reply for after the vanilla menu; never silently
+        -- drop it as stray ambient chatter. Cell exits still clear the queue.
+        if vanillaDialogueOpen and pending.directReply then return end
+        local automatic = SX.radiantGather and not pending.noStage and not vanillaDialogueOpen
+            and not activeConversationNPC and not isListeningToConversation
+        if automatic then
+            local ready, problem = SX.radiantGatherReady(now)
+            if not ready then
+                if problem then SX.cancelRadiantGather(problem) end
+                return
+            end
+        end
+        local walk = not automatic and not pending.noStage and pending.actorRef and SX.meet[pending.actorRef]
+        if not vanillaDialogueOpen and not activeConversationNPC and walk and not walk.gathered and not walk.returning
+           and pending.actorRef.mobile and not pending.actorRef.mobile.inCombat then
+            pending.walkWaitAt = pending.walkWaitAt or now
+            if now - pending.walkWaitAt < 2.5 then return end
+            mwse.log("[Sentient] Speaking before arrival: %s (%.0f from player)",
+                tostring(pending.speaker), (pending.actorRef.position-tes3.player.position):length())
+        end
+        -- Recheck the actual first queued speaker before removing anything.
+        if automatic and not SX.lineAudible(pending, activeConversationNPC) then return end
+        if automatic and pending.actorRef then
+            -- Give the next speaker a brief turn before the first audible word.
+            -- This never cancels or changes the cast; if the vanilla idle fights
+            -- the turn, settle the speaker's orientation at the handoff.
+            pending.faceSince = pending.faceSince or (SX.meetClock or 0)
+            SX.pendingFacingSpeaker = pending.actorRef
+            local settle = ((SX.meetClock or 0) - pending.faceSince) >= 0.7
+            local angle = stageMWSEConversationActors(pending.actorRef, settle)
+            if angle > math.rad(24) and not settle then return end
+        end
+        SX.pendingFacingSpeaker = nil
+        local cand = table.remove(subtitleQueue, 1)
+        if vanillaDialogueOpen and not cand.isPlayer then
+            mwse.log("[SENTIENT_UI] Dropped queued line from '%s' (vanilla dialogue open)", tostring(cand.speaker))
+        elseif SX.lineAudible(cand, activeConversationNPC) then
+            item = cand
+            if automatic and not SX.radiantGather.started then
+                SX.radiantGather.started = true
+                mwse.log("[Sentient] Radiant gather complete: %d actors", #SX.radiantGather.refs)
+            end
+        else
+            -- Speaker left, died, unloaded or is out of earshot: drop the line instead of
+            -- showing a subtitle for speech the player could not hear.
+            mwse.log("[SENTIENT_UI] Dropped queued line from out-of-earshot speaker '%s'", tostring(cand.speaker))
+        end
+    end
+    if item then
+        local soundSpan = item.duration
+        local usesAudioTiming = soundSpan and soundSpan > 0 and item.audioFile and item.audioFile ~= ""
+        if not usesAudioTiming then
+            local _, words = item.text:gsub("%S+", "")
+            soundSpan = math.max(2.6, words * 0.42 + 1.1)
+        end
+        local dur = soundSpan + (usesAudioTiming and 0.65 or 0)
+        SX.playbackSpeaker = item.speaker
+        if not item.noStage then stageMWSEConversationActors(item.actorRef) end
+        local firstPage = SX.startSubtitlePages(item, now, soundSpan)
+        renderSubtitle(item.speaker, firstPage, item.isPlayer)
+        activeSubtitleNoStage = (item.noStage == true)
+        if (not item.isPlayer) and item.actorRef and isLivingNPCOrCreature(item.actorRef) then
+            lastHeardMWSEActor = item.actorRef
+        end
+        if item.audioFile and item.audioFile ~= "" then
+            SX.muteChatter()
+            playMWSEVoice(item.actorRef, item.audioFile)
+        end
+        local startAt = socket.gettime()
+        SX.activeSubtitlePages.at = startAt
+        activeSubtitleEnd = startAt + dur
+        SX.voiceHardEnd = activeSubtitleEnd + 5.0
+        mwse.log("[Sentient playback] subtitle queued on HUD: %s (direct=%s; has audio=%s)",
+            tostring(item.speaker), tostring(item.directReply), tostring(usesAudioTiming == true))
+    elseif activeSubtitleVisible then
+        if not activeSubtitleNoStage then
+            stageMWSEConversationActors(activeConversationNPC or lastHeardMWSEActor)
+        end
+    elseif (not activeSubtitleVisible) and (#subtitleQueue == 0) then
+        SX.finishSubtitleTimer()
+    end
+end
+
+local function stopSubtitlesAndVoice()
+    subtitleQueue = {}
+    SX.radiantGather = nil
+    SX.pendingFacingSpeaker = nil
+    activeSubtitleEnd = 0
+    SX.activeSubtitlePages = nil
+    SX.voiceHardEnd = 0
+    activeSubtitleNoStage = false
+    destroySubtitle()
+    SX.stopVoices()
+    SX.finishSubtitleTimer()
+    SX.playbackSpeaker = nil
 end
 
 local function ensureSubtitleTimer()
@@ -2428,92 +2982,18 @@ local function ensureSubtitleTimer()
         iterations = -1,
         type = timer.real,
         callback = function()
-            local now = socket.gettime()
-            local prevNow = SX.lastSubNow or now
-            SX.lastSubNow = now
-            local delta = math.max(0, now - prevNow)
-            local vanillaDialogueOpen = (not mwseDialogueChatActive)
-                and tes3ui.findMenu(tes3ui.registerID("MenuDialog")) ~= nil
-            if tes3.menuMode() and (not mwseDialogueChatActive) and (not vanillaDialogueOpen) then
-                if activeSubtitleEnd > 0 then activeSubtitleEnd = activeSubtitleEnd + delta end
-                if (SX.voiceHardEnd or 0) > 0 then SX.voiceHardEnd = SX.voiceHardEnd + delta end
-                return
-            end
-            if now >= activeSubtitleEnd then
-                if not SX.voiceHardEnd or now < SX.voiceHardEnd then
-                    for ref in pairs(SX.voicedRefs) do
-                        local ok, speaking = pcall(function()
-                            return ref.animationData and ref.animationData.lipsyncLevel >= 0
-                        end)
-                        if ok and speaking and ref ~= tes3.player then return end
-                    end
-                end
-                SX.voicedRefs = {}
-                SX.voiceHardEnd = 0
-                destroySubtitle()
-            end
-            local item = nil
-            -- A vanilla dialogue window owns the scene: lines that are not part of a "* Chat *"
-            -- session are dropped instead of being voiced under text they do not belong to.
-            while now >= activeSubtitleEnd and (#subtitleQueue > 0) and (item == nil) do
-                local cand = table.remove(subtitleQueue, 1)
-                if vanillaDialogueOpen and not cand.isPlayer then
-                    mwse.log("[SENTIENT_UI] Dropped queued line from '%s' (vanilla dialogue open)", tostring(cand.speaker))
-                elseif SX.lineAudible(cand, activeConversationNPC) then
-                    item = cand
-                else
-                    -- Speaker left, died, unloaded or is out of earshot: drop the line instead of
-                    -- showing a subtitle for speech the player could not hear.
-                    mwse.log("[SENTIENT_UI] Dropped queued line from out-of-earshot speaker '%s'", tostring(cand.speaker))
-                end
-            end
-            if item then
-                renderSubtitle(item.speaker, item.text, item.isPlayer)
-                activeSubtitleNoStage = (item.noStage == true)
-                if (not item.isPlayer) and item.actorRef and isLivingNPCOrCreature(item.actorRef) then
-                    lastHeardMWSEActor = item.actorRef
-                end
-                local dur = item.duration
-                if (not dur) or dur <= 0 then
-                    local _, words = item.text:gsub("%S+", "")
-                    dur = math.max(2.6, math.min(9.0, (words or 4) * 0.42 + 1.1))
-                else
-                    dur = dur + 0.65
-                end
-                if not activeSubtitleNoStage then
-                    stageMWSEConversationActors(item.actorRef)
-                end
-                if item.audioFile and item.audioFile ~= "" then
-                    playMWSEVoice(item.actorRef, item.audioFile)
-                end
-                activeSubtitleEnd = socket.gettime() + dur
-                SX.voiceHardEnd = activeSubtitleEnd + 5.0
-            elseif activeSubtitleVisible then
-                if not activeSubtitleNoStage then
-                    stageMWSEConversationActors(activeConversationNPC or lastHeardMWSEActor)
-                end
-            elseif (not activeSubtitleVisible) and (#subtitleQueue == 0) then
-                subtitleTimer:cancel()
-                subtitleTimer = nil
+            local ok, err = xpcall(SX.subtitleTick, debug.traceback)
+            if not ok then
+                local speaker = SX.playbackSpeaker or (subtitleQueue[1] and subtitleQueue[1].speaker)
+                mwse.log("[Sentient playback ERROR] %s; stopping this playback queue: %s",
+                    tostring(speaker or "no active speaker"), tostring(err))
+                stopSubtitlesAndVoice()
             end
         end,
     })
 end
 
-local function stopSubtitlesAndVoice()
-    subtitleQueue = {}
-    activeSubtitleEnd = 0
-    SX.voiceHardEnd = 0
-    activeSubtitleNoStage = false
-    destroySubtitle()
-    SX.stopVoices()
-    if subtitleTimer then
-        subtitleTimer:cancel()
-        subtitleTimer = nil
-    end
-end
-
-local function enqueueSubtitleLine(speaker, text, duration, audioFile, actorRef, isPlayer, noStage)
+local function enqueueSubtitleLine(speaker, text, duration, audioFile, actorRef, isPlayer, noStage, directReply)
     if not text or text == "" then return end
     -- Every spoken line passes here (streamed sentences too), so while "* Chat *" is open
     -- the NPC side is also written into the dialogue history.
@@ -2526,6 +3006,7 @@ local function enqueueSubtitleLine(speaker, text, duration, audioFile, actorRef,
         actorRef  = actorRef,
         isPlayer  = isPlayer == true,
         noStage   = noStage == true,
+        directReply = directReply == true,
     })
     ensureSubtitleTimer()
 end
@@ -2621,6 +3102,7 @@ end
 function SX.clearOffer()
     currentOfferedItems = nil
     currentRequestedItems = nil
+    SX.pendingTrade = nil
     SX.offerNpc = nil
     SX.offerName = nil
     if SX.offerTimer then SX.offerTimer:cancel(); SX.offerTimer = nil end
@@ -2628,9 +3110,15 @@ function SX.clearOffer()
 end
 
 -- Called when a reply carries items. A reply without items leaves the pending offer alone.
-function SX.setOffer(reqList, offerList, npcRef, npcName)
-    currentRequestedItems = (reqList and #reqList > 0) and reqList or nil
-    currentOfferedItems = (offerList and #offerList > 0) and offerList or nil
+function SX.setOffer(trade, npcRef, npcName)
+    if type(trade) ~= "table" or type(trade.item) ~= "table" or not npcRef or npcRef == tes3.player then return end
+    local item = trade.item
+    if type(item.id) ~= "string" or item.id == "" or type(item.count) ~= "number"
+        or item.count < 1 or item.count > 100000 or item.count ~= math.floor(item.count) then return end
+    if trade.direction ~= "player_to_npc" and trade.direction ~= "npc_to_player" then return end
+    SX.pendingTrade = { direction = trade.direction, item = item }
+    currentRequestedItems = trade.direction == "player_to_npc" and { item } or nil
+    currentOfferedItems = trade.direction == "npc_to_player" and { item } or nil
     SX.offerNpc = npcRef
     SX.offerName = npcName
     if SX.offerTimer then SX.offerTimer:cancel() end
@@ -2659,7 +3147,7 @@ end
 
 -- The NPC an answer goes to, or nil plus a reason when the player is too far away.
 function SX.offerTargetInReach()
-    local npc = SX.offerNpc or activeConversationNPC
+    local npc = SX.offerNpc
     if npc and not mwseDialogueChatActive and not isActorWithPlayerMWSE(npc, SX.OFFER_RANGE) then
         return nil, npc
     end
@@ -2828,6 +3316,17 @@ local function endConversation(quiet)
     end
 end
 
+function SX.cancelRadiantGather(reason)
+    local gather = SX.radiantGather
+    if not gather then return end
+    if not gather.started and gather.counted then
+        SX.completedRadiantScenes = math.max(0, (SX.completedRadiantScenes or 0) - 1)
+    end
+    mwse.log("[Sentient] Radiant scene ended (%s): %s", gather.started and "during dialogue" or "before dialogue", reason)
+    endConversation(true)
+    SX.finishMeetFrame({}, false)
+end
+
 -- Let go of a conversation partner who is no longer with the player (left the cell, walked off,
 -- died) without switching the open microphone off. Their queued lines are dropped by the
 -- subtitle queue, so nothing they "say" later is voiced as a ghost.
@@ -2835,6 +3334,7 @@ local function releaseMWSEConversationPartner()
     if not activeConversationNPC then return end
     if lastHeardMWSEActor == activeConversationNPC then lastHeardMWSEActor = nil end
     activeConversationNPC = nil
+    SX.directTalk = false
     SX.lastPlayerChatAt = nil
     -- A pending offer is bound to its NPC and survives a partner switch (see SX.setOffer).
     writeEnvironmentJSON()
@@ -2886,13 +3386,24 @@ local function getJsonStringValue(rawJson, key)
     return escapedVal:gsub("\\\\", "\\"):gsub('\\"', '"'):gsub("\\n", "\n"):gsub("\\r", "\r"):gsub("\\t", "\t")
 end
 
-local function startPolling(onComplete, speakerFallback, targetRef, noStage)
+function SX.resetFailedMWSEMicPoll(reason)
+    if not micRecording then return end
+    cancelActiveMWSEMicListen()
+    if micToggleActive and SX.micRetryLater then SX.micRetryLater(reason) end
+    updateMWSEStatusIcon()
+end
+
+local function startPolling(onComplete, speakerFallback, targetRef, noStage, foreground)
     if pollingTimer then pollingTimer:cancel() end
     pollingStartedAt = socket.gettime()
     activeRequestHandler = onComplete
     activeRequestSpeaker = speakerFallback or "NPC"
     activeRequestTarget = targetRef
     activeRequestNoStage = (noStage == true)
+    SX.statusForeground = foreground == true
+    SX.statusPhase = nil
+    if SX.statusForeground then SX.statusErrorUntil = 0 end
+    updateMWSEStatusIcon()
     shownStreamedSentences = false
     streamedSentenceCount = 0
 
@@ -2904,10 +3415,15 @@ local function startPolling(onComplete, speakerFallback, targetRef, noStage)
             if not activeSocket then
                 if pollingTimer then pollingTimer:cancel(); pollingTimer = nil end
                 isThinking = false
+                activeRequestHandler = nil
                 activeRequestNoStage = false
+                SX.resetFailedMWSEMicPoll("Response socket disappeared")
+                SX.recordStatusError("Dialogue connection closed")
+                updateMWSEStatusIcon()
                 return
             end
-            if (socket.gettime() - pollingStartedAt) > 45.0 then
+            local waitLimit = (SX.statusForeground and not micRecording) and 65.0 or 45.0
+            if (socket.gettime() - pollingStartedAt) > waitLimit then
                 local wasNoStage = activeRequestNoStage
                 activeSocket:close()
                 activeSocket = nil
@@ -2915,11 +3431,9 @@ local function startPolling(onComplete, speakerFallback, targetRef, noStage)
                 isThinking = false
                 activeRequestHandler = nil
                 activeRequestNoStage = false
-                if wasNoStage then
-                    mwse.log("[AI CORE HUB] Ambient bark request timed out.")
-                else
-                    tes3.messageBox("AI request timed out.")
-                end
+                SX.resetFailedMWSEMicPoll("Response timed out")
+                SX.recordStatusError(wasNoStage and "Ambient dialogue timed out" or "Dialogue request timed out")
+                updateMWSEStatusIcon()
                 return
             end
 
@@ -2946,11 +3460,9 @@ local function startPolling(onComplete, speakerFallback, targetRef, noStage)
                             isThinking = false
                             activeRequestHandler = nil
                             activeRequestNoStage = false
-                            if wasNoStage then
-                                mwse.log("[AI CORE HUB] Ambient bark connection closed before response.")
-                            else
-                                tes3.messageBox("Connection to AI backend lost.")
-                            end
+                            SX.resetFailedMWSEMicPoll("Response connection closed")
+                            SX.recordStatusError(wasNoStage and "Ambient dialogue lost connection" or "Dialogue connection lost")
+                            updateMWSEStatusIcon()
                             return
                         end
                     end
@@ -2976,11 +3488,9 @@ local function startPolling(onComplete, speakerFallback, targetRef, noStage)
                             isThinking = false
                             activeRequestHandler = nil
                             activeRequestNoStage = false
-                            if wasNoStage then
-                                mwse.log("[AI CORE HUB] Ambient bark response read failed.")
-                            else
-                                tes3.messageBox("Error reading response from backend.")
-                            end
+                            SX.resetFailedMWSEMicPoll("Response body was incomplete")
+                            SX.recordStatusError(wasNoStage and "Ambient dialogue response incomplete" or "Dialogue response incomplete")
+                            updateMWSEStatusIcon()
                             return
                         end
                     end
@@ -3012,20 +3522,49 @@ local function startPolling(onComplete, speakerFallback, targetRef, noStage)
                                 pollingStartedAt = socket.gettime()
                                 local s = resTable.sentence
                                 local spkName = s.speaker or resTable.display_name or activeRequestSpeaker
-                                local spkActor = findNearbyActorByNameOrId(s.speaker_id) or findNearbyActorByNameOrId(spkName) or activeRequestTarget
+                                local playerLine = lastRequestType == "player_speak" and s.speaker_id == "player"
+                                local spkActor = playerLine and tes3.player or findNearbyActorByNameOrId(s.speaker_id) or findNearbyActorByNameOrId(spkName) or activeRequestTarget
                                 enqueueSubtitleLine(
                                     spkName,
                                     s.text,
                                     s.audio_duration,
                                     s.audio_file,
                                     spkActor,
-                                    false,
-                                    activeRequestNoStage or resTable.bark == true or s.bark == true
+                                    playerLine,
+                                    activeRequestNoStage or resTable.bark == true or s.bark == true,
+                                    lastRequestType == "chat" and activeRequestTarget == activeConversationNPC and activeRequestTarget ~= nil
                                 )
                             end
                         elseif resTable.done == false then
+                            if type(resTable.mwse_cast) == "table" and not activeConversationNPC and not isListeningToConversation then
+                                local selected, used = {}, {}
+                                for _, actor in ipairs(resTable.mwse_cast) do
+                                    local ref = findNearbyActorByNameOrId(actor.id) or findNearbyActorByNameOrId(actor.name)
+                                    if ref and not used[ref] then
+                                        used[ref] = true
+                                        table.insert(selected, ref)
+                                    end
+                                end
+                                mwse.log("[Sentient] Travel cast: %d/%d resolved", #selected, #resTable.mwse_cast)
+                                local gather = SX.radiantGather
+                                if gather and not gather.refs and not gather.invalid then
+                                    if #selected < 2 or #selected ~= #resTable.mwse_cast then
+                                        gather.invalid = true
+                                    else
+                                        gather.refs = selected
+                                    end
+                                end
+                                if #selected >= 2 and (not gather or not gather.invalid) then
+                                    activeRadiantNPCs = selected
+                                    stageMWSEConversationActors(selected[1])
+                                end
+                            end
                             -- Interim status frame (e.g. "the microphone is recording now"), not the reply.
                             pollingStartedAt = socket.gettime()
+                            if resTable.phase == "voicing" and SX.statusForeground then
+                                SX.statusPhase = "voicing"
+                                updateMWSEStatusIcon()
+                            end
                             if resTable.listening == true and micRecording and not micReadyMWSE then
                                 micReadyMWSE = true
                                 updateMWSEStatusIcon()
@@ -3038,11 +3577,16 @@ local function startPolling(onComplete, speakerFallback, targetRef, noStage)
                             local cb = activeRequestHandler
                             activeRequestHandler = nil
                             activeRequestNoStage = false
-                            if resTable.status == "voice_loading" then
-                                -- NPC voices are still loading: say so plainly instead of a silent NPC.
-                                tes3.messageBox("%s", toGameText(resTable.notice or "NPC voices are still loading. Please wait a moment, then try again."))
+                            local statusError = SX.responseStatusError(resTable)
+                            if statusError then
+                                if resTable.error then
+                                    mwse.log("[Sentient dialogue ERROR] %s", tostring(resTable.error))
+                                end
+                                SX.recordStatusError(statusError)
+                                if tes3.menuMode() then tes3.messageBox("%s", statusError) end
                             end
                             if cb then cb(resTable) end
+                            updateMWSEStatusIcon()
                             return
                         end
                     else
@@ -3086,6 +3630,7 @@ end
 
 local function handleFinalDialogueResponse(resTable, targetRef, fallbackSpeaker)
     if not resTable then return end
+    if resTable.status == "provider_unavailable" or resTable.status == "error" then return end
     if resTable.status == "voice_loading" then
         -- The notice was shown when the answer came in (startPolling); let go of the NPC so K works again.
         if targetRef and activeConversationNPC == targetRef then
@@ -3112,6 +3657,11 @@ local function handleFinalDialogueResponse(resTable, targetRef, fallbackSpeaker)
     end
     local displayName = resTable.display_name or fallbackSpeaker or (targetRef and getCleanNameForDisplay(targetRef)) or "NPC"
     lastDialogueSpeakerName = displayName
+    local directReply = targetRef ~= nil and targetRef == activeConversationNPC
+    if directReply then
+        mwse.log("[Sentient dialogue] received %s (streamed=%d, voice=%s)",
+            tostring(displayName), streamedSentenceCount, tostring(resTable.audio_file ~= nil))
+    end
 
     -- "* Chat *" history lines are written from enqueueSubtitleLine, which also covers
     -- sentences that were streamed before this final frame.
@@ -3126,25 +3676,17 @@ local function handleFinalDialogueResponse(resTable, targetRef, fallbackSpeaker)
                         if not isActorWithPlayerMWSE(lineRef, 650) or lineRef.mobile.inCombat then lineRef = nil end
                     end
                     if lineRef or not s.invited_companion then
-                        enqueueSubtitleLine(s.speaker or displayName, s.text, s.audio_duration, s.audio_file, lineRef, false)
+                        enqueueSubtitleLine(s.speaker or displayName, s.text, s.audio_duration, s.audio_file, lineRef, false, false, directReply)
                     end
                 end
             end
         else
-            enqueueSubtitleLine(displayName, reply, resTable.audio_duration, resTable.audio_file, spkRef, displayName == tes3.player.object.name)
+            enqueueSubtitleLine(displayName, reply, resTable.audio_duration, resTable.audio_file, spkRef, displayName == tes3.player.object.name, false, directReply)
         end
     end
 
-    local reqList = resTable.requested_items
-    if (not reqList or #reqList == 0) and resTable.requested_item then
-        reqList = { resTable.requested_item }
-    end
-    local offerList = resTable.offered_items
-    -- A reply that carries items sets a new offer; a reply without items leaves a pending
-    -- offer alone (it stays until Y / N or until the player walks away).
-    if (reqList and #reqList > 0) or (offerList and #offerList > 0) then
-        local offerRef = targetRef or activeConversationNPC or findNearbyActorByNameOrId(displayName)
-        SX.setOffer(reqList, offerList, offerRef, displayName)
+    if resTable.trade then
+        SX.setOffer(resTable.trade, targetRef, displayName)
     end
     if mwseDialogueChatActive and refreshMWSEDialogueChatBar then
         pcall(refreshMWSEDialogueChatBar)  -- Accept / Decline buttons in the dialogue menu instead of Y / N
@@ -3356,7 +3898,7 @@ local function handleFinalDialogueResponse(resTable, targetRef, fallbackSpeaker)
     end
 end
 
-sendConversationTurn = function(npcRef, promptText, isSystemMsg)
+sendConversationTurn = function(npcRef, promptText, isSystemMsg, receipt)
     cancelInFlightAmbientBark()
     if isThinking and isSystemMsg then return end
     if not isSystemMsg then
@@ -3400,17 +3942,26 @@ sendConversationTurn = function(npcRef, promptText, isSystemMsg)
             .. ',"in_combat":' .. ((npcRef.mobile and npcRef.mobile.inCombat == true) and "true" or "false")
             .. ',"can_guide_actor":true}'
     end
+    if receipt then
+        payload = payload:sub(1, -2) .. string.format(
+            ',"trade_receipt":{"npc":"%s","direction":"%s","status":"%s","id":"%s","name":"%s","count":%d}}',
+            escapeJSON(npcId), receipt.direction, receipt.status, escapeJSON(receipt.item.id),
+            escapeJSON(receipt.item.name or receipt.item.id), receipt.item.count)
+    end
     local success, err = handleRequestPayload(payload)
     if not success then
         isThinking = false
-        tes3.messageBox("AI backend error: %s", tostring(err))
+        mwse.log("[Sentient connection ERROR] %s", tostring(err))
+        SX.recordStatusError("Cannot reach the dialogue service")
+        if tes3.menuMode() then tes3.messageBox("%s", "Cannot reach the dialogue service") end
+        updateMWSEStatusIcon()
         return
     end
     startPolling(function(resTable)
         handleFinalDialogueResponse(resTable, npcRef, npcName)
         nextRadiantAt = socket.gettime() + math.random(10, 18)
         nextBarkAt = math.max(nextBarkAt, socket.gettime() + math.random(18, 28))
-    end, npcName, npcRef)
+    end, npcName, npcRef, false, true)
 end
 
 sendDescribeSceneRequest = function()
@@ -3434,104 +3985,68 @@ sendDescribeSceneRequest = function()
     local success, err = handleRequestPayload(payload)
     if not success then
         isThinking = false
-        tes3.messageBox("AI backend error: %s", tostring(err))
+        mwse.log("[Sentient connection ERROR] %s", tostring(err))
+        SX.recordStatusError("Cannot reach the dialogue service")
+        if tes3.menuMode() then tes3.messageBox("%s", "Cannot reach the dialogue service") end
+        updateMWSEStatusIcon()
         return
     end
     startPolling(function(resTable)
         handleFinalDialogueResponse(resTable, nil, "Scene")
-    end, "Scene", nil)
+    end, "Scene", nil, false, true)
 end
 
-local function collectMWSEListenGroup(maxRadius, minCount, preferCrosshair)
-    local all = getLivingNPCsInCell()
-    local candidates = {}
-    local limitDist = maxRadius or 1800
-    for _, ref in ipairs(all) do
-        if SX.canHear(ref, limitDist) then
-            table.insert(candidates, ref)
+local collectMWSEListenGroup
+
+-- Only door geometry is tested, not actors' or player's line of sight.
+-- The three slabs form a finite 3D door volume; a nearby door off to the side is not a barrier.
+function SX.castDoorSeparates(a, b, doors)
+    for _, door in ipairs(doors) do
+        local dx,dy = a.x-door.x,a.y-door.y
+        local ex,ey = b.x-door.x,b.y-door.y
+        local ax,ay = dx*door.c+dy*door.s,-dx*door.s+dy*door.c
+        local bx,by = ex*door.c+ey*door.s,-ex*door.s+ey*door.c
+        local enter,leave = 0,1
+        local function clip(p0,p1,lo,hi)
+            local delta=p1-p0
+            if math.abs(delta) < 0.00001 then return p0 >= lo and p0 <= hi end
+            local t0,t1=(lo-p0)/delta,(hi-p0)/delta
+            if t0 > t1 then t0,t1=t1,t0 end
+            enter,leave=math.max(enter,t0),math.min(leave,t1)
+            return enter <= leave
         end
+        -- Do not block an actor standing in the threshold from either side.
+        if clip(ax,bx,door.minX,door.maxX) and clip(ay,by,door.minY,door.maxY)
+           and clip(a.z+56,b.z+56,door.minZ,door.maxZ)
+           and enter > 0.015 and leave < 0.985 then return true end
     end
-    if #candidates < (minCount or 1) then return {} end
+    return false
+end
 
-    local pairDist = SX.PAIR_RANGE
-    local anchor = nil
-    local foundPair = false
-
-    local function hasMutualLOS(a, b)
-        local ok, visible = pcall(function()
-            return tes3.testLineOfSight({ reference1 = a, reference2 = b })
+function SX.castClosedDoors(cell, pPos, radius)
+    local doors = {}
+    if not cell or not cell.isInterior then return doors end
+    for ref in cell:iterateReferences(tes3.objectType.door) do
+        local ok, entry = pcall(function()
+            if ref.disabled or ref.deleted or not ref.object or ref.object.isLocationMarker
+               or ref.destination or ref.position:distance(pPos) > radius + 250 then return nil end
+            local pos, closed = ref.position, ref.startingOrientation
+            local lock = ref.lockNode
+            local locked = lock and lock.locked == true
+            local turn = ref.orientation.z - closed.z
+            -- Standard MWSE swing doors expose their current and editor rotations.
+            if not locked and math.cos(turn) < math.cos(math.rad(35)) then return nil end
+            local box, scale = ref.object.boundingBox, ref.scale or 1
+            local x0,x1 = box.min.x*scale,box.max.x*scale
+            local y0,y1 = box.min.y*scale,box.max.y*scale
+            local height=(box.max.z-box.min.z)*scale
+            if height < 35 or x1 <= x0 or y1 <= y0 then return nil end
+            return {x=pos.x,y=pos.y,c=math.cos(closed.z),s=math.sin(closed.z),
+                    minX=x0,maxX=x1,minY=y0,maxY=y1,minZ=pos.z-12,maxZ=pos.z+height}
         end)
-        return ok and visible == true
+        if ok and entry then doors[#doors+1]=entry end
     end
-
-    if preferCrosshair then
-        local ray = tes3.rayTest({ position = tes3.getPlayerEyePosition(), direction = tes3.getPlayerEyeVector(), useGeom = true })
-        if ray and ray.reference and isLivingNPCOrCreature(ray.reference) then
-            if ray.reference.position:distance(tes3.player.position) <= limitDist then
-                anchor = ray.reference
-                for _, other in ipairs(candidates) do
-                    if other ~= anchor and other.position:distance(anchor.position) <= pairDist and hasMutualLOS(anchor, other) then
-                        foundPair = true
-                        break
-                    end
-                end
-            end
-        end
-        if not anchor then
-            table.sort(candidates, function(a, b)
-                return a.position:distance(tes3.player.position) < b.position:distance(tes3.player.position)
-            end)
-            for i = 1, #candidates do
-                for j = i + 1, #candidates do
-                    if candidates[i].position:distance(candidates[j].position) <= pairDist and hasMutualLOS(candidates[i], candidates[j]) then
-                        anchor = candidates[i]
-                        foundPair = true
-                        break
-                    end
-                end
-                if foundPair then break end
-            end
-            if not anchor then
-                anchor = candidates[1]
-            end
-        end
-    else
-        candidates = shuffleTable(candidates)
-        anchor = candidates[1]
-        for i = 1, #candidates do
-            for j = i + 1, #candidates do
-                if candidates[i].position:distance(candidates[j].position) <= pairDist and hasMutualLOS(candidates[i], candidates[j]) then
-                    anchor = candidates[i]
-                    foundPair = true
-                    break
-                end
-            end
-            if foundPair then break end
-        end
-    end
-
-    if (minCount or 1) >= 2 and not foundPair then
-        return {}
-    end
-
-    local others = {}
-    for _, cand in ipairs(candidates) do
-        if cand ~= anchor then
-            local d = cand.position:distance(anchor.position)
-            if d <= pairDist and hasMutualLOS(anchor, cand) then
-                table.insert(others, { ref = cand, dist = d })
-            end
-        end
-    end
-    table.sort(others, function(a, b) return a.dist < b.dist end)
-
-    local group = { anchor }
-    for _, item in ipairs(others) do
-        if #group >= 5 then break end
-        table.insert(group, item.ref)
-    end
-    if #group < (minCount or 1) then return {} end
-    return group
+    return doors
 end
 
 local function collectAllMWSEListenGroups(maxRadius)
@@ -3540,88 +4055,94 @@ local function collectAllMWSEListenGroups(maxRadius)
     local pPos = tes3.player.position
     local limitDist = maxRadius or 1800
     local pairDist = SX.PAIR_RANGE
-
-    local function hasMutualLOS(a, b)
-        local ok, visible = pcall(function()
-            return tes3.testLineOfSight({ reference1 = a, reference2 = b })
-        end)
-        return ok and visible == true
-    end
+    local interior = cell.isInterior == true
+    local closedDoors = SX.castClosedDoors(cell, pPos, limitDist)
 
     local candidates = {}
     SX.forEachSpaceRef(function(ref)
-        if not ref.disabled
-           and isLivingNPCOrCreature(ref) then
-            local dist = ref.position:distance(pPos)
-            if dist <= limitDist and SX.canHear(ref, limitDist) then
-                table.insert(candidates, { ref = ref, dist = dist })
+        if not ref.disabled and isActorWithPlayerMWSE(ref, limitDist)
+           and not (ref.mobile and ref.mobile.inCombat) then
+            if (not interior or math.abs(ref.position.z - pPos.z) <= 160)
+               and not SX.castDoorSeparates(pPos, ref.position, closedDoors) then
+                table.insert(candidates, {ref=ref, dist=ref.position:distance(pPos)})
             end
         end
     end)
     if #candidates < 2 then return {} end
     table.sort(candidates, function(a, b) return a.dist < b.dist end)
 
-    local groups = {}
-    local used = {}
-
-    local activeValid = {}
+    -- Consider each nearby anchor independently. An early pair must not consume a possible third speaker.
+    local groups, seen = {}, {}
+    local order = {}
+    for i, entry in ipairs(candidates) do order[entry.ref] = i end
+    local function addGroup(group, minDist, ranked)
+        if #group < 2 then return end
+        local indices = {}
+        for _, ref in ipairs(group) do indices[#indices + 1] = order[ref] end
+        table.sort(indices)
+        local key = table.concat(indices, ",")
+        if seen[key] then return end
+        seen[key] = true
+        if ranked then ranked[#ranked + 1] = {group=group, minDist=minDist, order=#ranked+1}
+        else groups[#groups + 1] = group end
+    end
+    local activeValid, activeSeen = {}, {}
     for _, ref in ipairs(currentListeningToConversationNPCs or {}) do
         if #activeValid >= 5 then break end
-        local okValid, isValid = pcall(function()
-            return (not ref.disabled)
-               and isLivingNPCOrCreature(ref)
-               and (ref.position:distance(pPos) <= limitDist)
-        end)
-        if okValid and isValid and not used[ref] then
-            used[ref] = true
-            table.insert(activeValid, ref)
+        if order[ref] and not activeSeen[ref] then
+            activeSeen[ref] = true
+            activeValid[#activeValid + 1] = ref
         end
     end
-    if #activeValid >= 2 then
-        table.insert(groups, activeValid)
-    else
-        used = {}
-    end
+    addGroup(activeValid)
 
-    local otherClusters = {}
-    for _, entry in ipairs(candidates) do
+    local clusters = {}
+    -- Existing hearing, spacing and LOS rules apply. This only changes the groups offered to the director.
+    for i = 1, math.min(#candidates, 20) do
+        local entry, neighbors = candidates[i], {}
         local anchor = entry.ref
-        if not used[anchor] then
-            local neighbors = {}
-            for _, otherEntry in ipairs(candidates) do
-                local other = otherEntry.ref
-                if other ~= anchor and not used[other] then
-                    local d = other.position:distance(anchor.position)
-                    if d <= pairDist and hasMutualLOS(anchor, other) then
-                        table.insert(neighbors, { ref = other, dist = d, playerDist = otherEntry.dist })
-                    end
+        for _, otherEntry in ipairs(candidates) do
+            local other = otherEntry.ref
+            if other ~= anchor then
+                local d = other.position:distance(anchor.position)
+                -- Indoors, candidates are in the same cell, within earshot and on this level.
+                -- Outdoors retain a tighter cluster so spread-out actors do not form a scene.
+                if interior or d <= pairDist then
+                    neighbors[#neighbors + 1] = {ref=other,dist=d,playerDist=otherEntry.dist}
                 end
-            end
-            if #neighbors >= 1 then
-                table.sort(neighbors, function(a, b) return a.dist < b.dist end)
-                local cluster = { anchor }
-                used[anchor] = true
-                local minPlayerDist = entry.dist
-                for _, nb in ipairs(neighbors) do
-                    if #cluster >= 5 then break end
-                    used[nb.ref] = true
-                    table.insert(cluster, nb.ref)
-                    if nb.playerDist < minPlayerDist then
-                        minPlayerDist = nb.playerDist
-                    end
-                end
-                table.insert(otherClusters, { group = cluster, minDist = minPlayerDist })
             end
         end
+        table.sort(neighbors, function(a,b) return a.dist < b.dist end)
+        local group, minDist = {anchor}, entry.dist
+        for _, item in ipairs(neighbors) do
+            if #group >= 5 then break end
+            group[#group+1] = item.ref
+            minDist = math.min(minDist,item.playerDist)
+        end
+        addGroup(group,minDist,clusters)
     end
-
-    table.sort(otherClusters, function(a, b) return a.minDist < b.minDist end)
-    for _, item in ipairs(otherClusters) do
+    table.sort(clusters,function(a,b)
+        if #a.group ~= #b.group then return #a.group > #b.group end
+        if a.minDist ~= b.minDist then return a.minDist < b.minDist end
+        return a.order < b.order
+    end)
+    for _, entry in ipairs(clusters) do
         if #groups >= 4 then break end
-        table.insert(groups, item.group)
+        groups[#groups + 1] = entry.group
     end
-
+    local counts = {}
+    for _, group in ipairs(groups) do counts[#counts + 1] = tostring(#group) end
+    mwse.log("[Sentient] Cast scan: nearby=%d candidate sizes=%s", #candidates, table.concat(counts, ","))
     return groups
+end
+
+collectMWSEListenGroup = function(maxRadius, minCount)
+    local best = {}
+    for _, group in ipairs(collectAllMWSEListenGroups(maxRadius)) do
+        if #group > #best then best = group end
+    end
+    if #best < (minCount or 1) then return {} end
+    return best
 end
 
 local function serializeListenParticipants(npcs)
@@ -3709,15 +4230,18 @@ sendListenRequest = function(isAutoContinue)
     if (not isAutoContinue) and continuousMWSEListen then
         continuousMWSEListen = false  -- L switches listening off (endConversation leaves the toggles alone)
         endConversation(true)
+        SX.setStatusNotice("Eavesdropping off")
+        updateMWSEStatusIcon()
         return
     end
     cancelInFlightAmbientBark()
     if isThinking then return end
 
-    -- Pressing [L] activates BOTH Listening and Ambient Barks mode (ear icon ON)
+    -- L starts or stops eavesdropping; it does not open the microphone.
     if not isAutoContinue then
         continuousMWSEListen = true
         nextListenContinueAt = 0
+        SX.setStatusNotice("Eavesdropping on")
         updateMWSEStatusIcon()
     end
 
@@ -3769,7 +4293,7 @@ sendListenRequest = function(isAutoContinue)
                 listenSceneRound = 0
                 local nowT = socket.gettime()
                 if tryTriggerMWSEAmbientBark and ((not isAutoContinue) or nowT >= nextBarkAt) then
-                    if tryTriggerMWSEAmbientBark(not isAutoContinue) then
+                    if tryTriggerMWSEAmbientBark(not isAutoContinue, nil, not isAutoContinue) then
                         nextBarkAt = nowT + math.random(8, 14)
                     end
                 end
@@ -3827,7 +4351,11 @@ sendListenRequest = function(isAutoContinue)
             local barkRef = findNearbyActorByNameOrId(resTable.speaker_id)
                 or findNearbyActorByNameOrId(resTable.speaker)
                 or npcs[1]
-            if resTable.reply and resTable.reply ~= "" and not shownStreamedSentences then
+            if resTable.self_interlude then
+                local speaker = resTable.speaker or resTable.display_name or "Resident"
+                local actual = findNearbyActorByNameOrId(resTable.speaker_id)
+                if not SX.enqueueBarkInterlude(resTable, speaker, actual) then return end
+            elseif resTable.reply and resTable.reply ~= "" and not shownStreamedSentences then
                 enqueueSubtitleLine(
                     resTable.speaker or resTable.display_name or (barkRef and getCleanNameForDisplay(barkRef)) or "Resident",
                     resTable.reply,
@@ -3879,20 +4407,72 @@ sendListenRequest = function(isAutoContinue)
         nextRadiantAt = socket.gettime() + math.random(10, 18)
         nextBarkAt = math.max(nextBarkAt, socket.gettime() + math.random(16, 24))
         updateMWSEStatusIcon()
-    end, npcs[1] and getCleanNameForDisplay(npcs[1]) or "Resident", npcs[1])
+    end, npcs[1] and getCleanNameForDisplay(npcs[1]) or "Resident", npcs[1], false, not isAutoContinue)
 end
 
 -- Send something the player said (spoken into the mic or typed) to the right listener.
 -- MIC_TARGET_MODE "open": keep talking to the current partner (or whoever is nearest).
 -- MIC_TARGET_MODE "look": whoever is under the crosshair right now becomes the partner.
-local function routeMWSEPlayerLine(text, pName)
+function SX.openMicGroupTurn(text, pName, first)
+    if not first then return false end
+    local group = nil
+    local function consider(candidate)
+        if not candidate or #candidate < 2 then return end
+        local found, unique, ordered = false, {[first]=true}, {first}
+        for _, ref in ipairs(candidate) do
+            if ref == first then found = true end
+            if not unique[ref] and SX.canHear(ref, SX.HEAR_RANGE) and isLivingNPCOrCreature(ref) and #ordered < 5 then
+                unique[ref] = true
+                ordered[#ordered+1] = ref
+            end
+        end
+        if found and #ordered > 1 and (not group or #ordered > #group) then group = ordered end
+    end
+    consider(currentListeningToConversationNPCs)
+    consider(activeRadiantNPCs)
+    consider(collectMWSEListenGroup(SX.HEAR_RANGE, 2, true))
+    for _, eligible in ipairs(collectAllMWSEListenGroups(SX.HEAR_RANGE)) do consider(eligible) end
+    if not group then return false end
+    cancelInFlightAmbientBark()
+    stopSubtitlesAndVoice()
+    if activeConversationNPC then releaseMWSEConversationPartner() end
+    isListeningToConversation = false
+    currentListeningToConversationNPCs = {}
+    activeRadiantNPCs = group
+    local env, weather, clock, playerJson, nearbyJson = buildMWSEContextSnapshot()
+    local payload = string.format(
+        '{"command":"listen_to_conversation","world_id":"%s","active_cell":"%s","weather":"%s","game_time":"%s","participants":%s,"player_utterance":"%s","open_mic_group":true,"player_data":%s,"nearby_entities":%s}',
+        escapeJSON(currentWorldId),escapeJSON(env.cell),escapeJSON(weather),escapeJSON(clock),
+        serializeListenParticipants(group),escapeJSON(text),playerJson,nearbyJson)
+    isThinking = true
+    if not handleRequestPayload(payload) then
+        isThinking = false
+        activeRadiantNPCs = {}
+        return false
+    end
+    enqueueSubtitleLine(pName,text,nil,nil,tes3.player,true)
+    startPolling(function(res)
+        if not res or res.status ~= "ok" then
+            activeRadiantNPCs = {}
+            return
+        end
+        enqueueMultiSpeakerLines(res,group)
+    end, getCleanNameForDisplay(first), first, false, true)
+    return true
+end
+
+local function routeMWSEPlayerLine(text, pName, fromOpenMic)
     -- Every line picks its listener again: a named NPC, the one under the crosshair, or the
     -- best-placed NPC in front of the player (see SX.pickListener).
     local listener, how = SX.pickListener(text, activeConversationNPC)
+    if SX.directTalk and activeConversationNPC and isActorWithPlayerMWSE(activeConversationNPC, MWSE_CONVERSATION_RANGE) then
+        listener, how = activeConversationNPC, "direct key"
+    end
     local lower = text:lower()
     if activeConversationNPC and (lower:match("^ask .+ what ") or lower:match("^invite .+ join") or lower:match("^let .+ join")) then
         listener, how = activeConversationNPC, "invitation"
     end
+    if fromOpenMic and not SX.directTalk and SX.openMicGroupTurn(text,pName,listener) then return end
     if listener ~= activeConversationNPC then
         if activeConversationNPC then releaseMWSEConversationPartner() end
         activeConversationNPC = listener
@@ -3941,22 +4521,26 @@ local function routeMWSEPlayerLine(text, pName)
             -- When nobody answered, the reply is the player's own line, already on screen.
             nextRadiantAt = socket.gettime() + math.random(10, 18)
             nextBarkAt = math.max(nextBarkAt, socket.gettime() + math.random(18, 28))
-        end, pName, nil)
+        end, pName, nil, false, true)
     end
 end
 
 -- The mic stays on through errors (only V turns it off): say what went wrong once, then retry quietly.
-function SX.micRetryLater(reason)
-    if not SX.micFailing then
-        tes3.messageBox("%s", "Microphone problem: " .. tostring(reason or "no answer") .. ". Trying again...")
+function SX.micRetryLater(reason, statusMessage)
+    local detail = tostring(reason or "no answer")
+    if not SX.micFailing or detail ~= SX.micFailureReason then
+        mwse.log("[Sentient microphone ERROR] %s", detail)
+        SX.recordStatusError(statusMessage or "Microphone could not start")
     end
+    SX.micFailureReason = detail
     SX.micFailing = true
     SX.micRetryAt = socket.gettime() + 5
 end
 
 startHandsFreeMWSEListen = function()
     if isThinking or micRecording or (not micToggleActive) then return end
-    if SX.micRetryAt and socket.gettime() < SX.micRetryAt then return end
+    local now = socket.gettime()
+    if now < (SX.micRetryAt or 0) or now < (SX.micEarliestCapture or 0) then return end
     local pName = (tes3.player and tes3.player.object and tes3.player.object.name) or "Player"
     if activeConversationNPC and not isActorWithPlayerMWSE(activeConversationNPC, MWSE_CONVERSATION_RANGE) then
         releaseMWSEConversationPartner()
@@ -3999,6 +4583,8 @@ startHandsFreeMWSEListen = function()
                and (nowT - (SX.lastAmbientWithMicAt or 0)) >= 12 then
                 if SX.tryStartRadiant and SX.tryStartRadiant(nowT) then
                     SX.lastAmbientWithMicAt = nowT
+                elseif nowT >= nextBarkAt and SX.tryIdleSoloBark(nowT) then
+                    SX.lastAmbientWithMicAt = nowT
                 end
             end
             return
@@ -4006,9 +4592,9 @@ startHandsFreeMWSEListen = function()
         local transcript = resTable and resTable.transcript
         if transcript and transcript ~= "" then
             SX.micFailing = false
-            routeMWSEPlayerLine(transcript, pName)
+            routeMWSEPlayerLine(transcript, pName, true)
         elseif resTable and resTable.error then
-            SX.micRetryLater(resTable.error)
+            SX.micRetryLater(resTable.error, resTable.reply)
         end
     end, pName, tes3.player)
 end
@@ -4036,6 +4622,7 @@ sendMicrophoneToggle = function()
     end
 
     cancelInFlightAmbientBark()
+    SX.directTalk = false
     micToggleActive = true
     local joiningOverheard = (activeConversationNPC == nil) and (isListeningToConversation or (#currentListeningToConversationNPCs > 0) or (#activeRadiantNPCs > 0))
     if joiningOverheard then
@@ -4078,101 +4665,80 @@ end
 
 -- Y / N answer the pending offer of the NPC who made it (not whoever the mic talks to now).
 -- The player must be close to that NPC; the offer stays until answered or walked away from.
-local function handleAcceptOrGive()
-    if not SX.hasOffer() then return false end
-    local target, tooFar = SX.offerTargetInReach()
-    if tooFar then
-        tes3.messageBox("%s", toGameText("Step closer to " .. tostring(SX.offerName or getCleanNameForDisplay(tooFar)) .. " to answer."))
-        return true
+function SX.executeTrade(direction, item, player, npc)
+    if not player or not npc or npc == player then return false, "The trading partner is no longer available." end
+    local giver, receiver
+    if direction == "player_to_npc" then giver, receiver = player, npc
+    elseif direction == "npc_to_player" then giver, receiver = npc, player
+    else return false, "Invalid trade direction." end
+    local function count(ref)
+        return tes3.getItemCount({ reference = ref, item = item.id })
     end
-    local sender = SX.offerName or (target and getCleanNameForDisplay(target)) or lastDialogueSpeakerName or "NPC"
-    if currentRequestedItems and #currentRequestedItems > 0 then
-        local reqList = currentRequestedItems
-        -- Check the player really has everything before anything moves.
-        for _, itemData in ipairs(reqList) do
-            local have = 0
-            pcall(function() have = tes3.getItemCount({ reference = tes3.player, item = itemData.id }) end)
-            if have < (itemData.count or 1) then
-                tes3.messageBox("%s", toGameText("You don't have " .. formatItemListNames({ itemData }) .. " to give."))
-                return true
-            end
-        end
-        local reqItemNames = formatItemListNames(reqList)
-        for _, itemData in ipairs(reqList) do
-            local iId, iCount = itemData.id, itemData.count or 1
-            local moved = false
-            if target then
-                moved = pcall(function()
-                    tes3.transferItem({ from = tes3.player, to = target, item = iId, count = iCount, playSound = false })
-                end)
-            end
-            if not moved then
-                mwscript.removeItem({ reference = tes3.player, item = iId, count = iCount })
-            end
-        end
-        SX.clearOffer()
-        tes3.playSound({ sound = "Item Misc Up" })
-        tes3.messageBox("%s", toGameText("Handed over " .. reqItemNames .. " to " .. sender .. "."))
-        if target then
-            sendConversationTurn(target, "The player handed over " .. reqItemNames .. " to you.", true)
-        end
-        return true
-    elseif currentOfferedItems and #currentOfferedItems > 0 then
-        local offerList = currentOfferedItems
-        local offerItemNames = formatItemListNames(offerList)
-        for _, itemData in ipairs(offerList) do
-            local iId, iCount = itemData.id, itemData.count or 1
-            local soundName = string.find(iId:lower(), "gold") and "Item Gold Up" or "Item Misc Up"
-            -- The item comes out of the NPC's own pockets when they carry it.
-            local npcHas = 0
-            if target then pcall(function() npcHas = tes3.getItemCount({ reference = target, item = iId }) end) end
-            local moved = false
-            if target and npcHas >= iCount then
-                moved = pcall(function()
-                    tes3.transferItem({ from = target, to = tes3.player, item = iId, count = iCount, playSound = false })
-                end)
-            end
-            if not moved then
-                mwscript.addItem({ reference = tes3.player, item = iId, count = iCount })
-            end
-            tes3.playSound({ sound = soundName })
-        end
-        SX.clearOffer()
-        tes3.messageBox("%s", toGameText("Accepted " .. offerItemNames .. " from " .. sender .. "."))
-        if target then
-            sendConversationTurn(target, "The player accepted " .. offerItemNames .. " from you.", true)
-        end
-        return true
+    local okG, had = pcall(count, giver)
+    local okR, before = pcall(count, receiver)
+    if not okG or not okR or type(had) ~= "number" or type(before) ~= "number" then
+        return false, "Trade inventory could not be read."
     end
-    return false
+    if had < item.count then
+        return false, direction == "player_to_npc" and "You no longer have the offered amount."
+            or "They no longer have the offered amount."
+    end
+    local ok, result = pcall(tes3.transferItem,
+        { from = giver, to = receiver, item = item.id, count = item.count, playSound = false })
+    local okA, afterG = pcall(count, giver)
+    local okB, afterR = pcall(count, receiver)
+    if okA and okB and afterG == had - item.count and afterR == before + item.count then return true end
+    mwse.log("[Sentient trade ERROR] %s, %s x%d: %s; inventories before %s/%s, after %s/%s.",
+        direction, item.id, item.count, tostring(result), tostring(had), tostring(before), tostring(afterG), tostring(afterR))
+    return false, "The game did not confirm the full transfer. Check your inventory before trying again."
 end
 
-local function handleRefuseOrDecline()
-    if not SX.hasOffer() then return false end
+function SX.resolveTrade(accept)
+    local trade = SX.pendingTrade
+    if not trade then return false end
     local target, tooFar = SX.offerTargetInReach()
     if tooFar then
         tes3.messageBox("%s", toGameText("Step closer to " .. tostring(SX.offerName or getCleanNameForDisplay(tooFar)) .. " to answer."))
         return true
     end
-    if currentRequestedItems and #currentRequestedItems > 0 then
-        local reqItemNames = formatItemListNames(currentRequestedItems)
-        SX.clearOffer()
-        tes3.messageBox("%s", toGameText("Refused to give " .. reqItemNames .. "."))
-        if target then
-            sendConversationTurn(target, "The player refused to give you " .. reqItemNames .. ".", true)
-        end
-        return true
-    elseif currentOfferedItems and #currentOfferedItems > 0 then
-        local offerItemNames = formatItemListNames(currentOfferedItems)
-        SX.clearOffer()
-        tes3.messageBox("%s", toGameText("Declined " .. offerItemNames .. "."))
-        if target then
-            sendConversationTurn(target, "The player declined " .. offerItemNames .. " offered by you.", true)
-        end
+    if isThinking and not micRecording then
+        tes3.messageBox("Wait until the current reply finishes, then answer the offer.")
         return true
     end
-    return false
+    local sender = SX.offerName or (target and getCleanNameForDisplay(target)) or "NPC"
+    local itemName = formatItemListNames({trade.item})
+    SX.clearOffer() -- consume once, even if the native engine refuses the transfer
+    if not target then
+        tes3.messageBox("The trading partner is no longer available.")
+        return true
+    end
+    local outgoing = trade.direction == "player_to_npc"
+    if accept then
+        local success, why = SX.executeTrade(trade.direction, trade.item, tes3.player, target)
+        if not success then
+            tes3.messageBox("%s", toGameText(why))
+            return true
+        end
+        tes3.playSound({ sound = trade.item.id == "gold_001" and "Item Gold Up" or "Item Misc Up" })
+        tes3.messageBox("%s", toGameText(outgoing and ("You gave " .. itemName .. " to " .. sender .. ".")
+            or ("You received " .. itemName .. " from " .. sender .. ".")))
+    else
+        tes3.messageBox("%s", toGameText(outgoing and ("You kept " .. itemName .. ".")
+            or ("You declined " .. itemName .. " from " .. sender .. ".")))
+    end
+    trade.status = accept and "moved" or "declined"
+    if micRecording then
+        cancelActiveMWSEMicListen()
+        if pollingTimer then pollingTimer:cancel(); pollingTimer = nil end
+        if activeSocket then activeSocket:close(); activeSocket = nil end
+        isThinking = false
+    end
+    sendConversationTurn(target, "[Trade receipt]", true, trade)
+    return true
 end
+
+local function handleAcceptOrGive() return SX.resolveTrade(true) end
+local function handleRefuseOrDecline() return SX.resolveTrade(false) end
 
 local function pickMWSEBarkCandidate(ignoreCooldown)
     if not tes3.player then return nil end
@@ -4235,7 +4801,41 @@ local function pickMWSEBarkCandidate(ignoreCooldown)
     return nil
 end
 
-tryTriggerMWSEAmbientBark = function(forceImmediate)
+function SX.enqueueBarkInterlude(packet, speaker, actor)
+    if packet.bark_streamed then return true end
+    local replies = packet.bark_lines
+    if not actor or type(replies) ~= "table" or #replies ~= 3 then
+        mwse.log("[Sentient bark ERROR] " .. tostring(speaker) .. ": missing speaker or expected three replies.")
+        return false
+    end
+    local audioCount = 0
+    for i = 1, 3 do
+        local line = replies[i]
+        if type(line) ~= "table" or type(line.text) ~= "string" or not line.text:find("%S") then
+            mwse.log("[Sentient bark ERROR] " .. tostring(speaker) .. ": invalid reply " .. tostring(i) .. "/3.")
+            return false
+        end
+        if line.audio_file ~= nil or line.audio_duration ~= nil then
+            if type(line.audio_file) ~= "string" or line.audio_file == "" or
+                not tonumber(line.audio_duration) or tonumber(line.audio_duration) <= 0 then
+                mwse.log("[Sentient bark ERROR] " .. tostring(speaker) .. ": invalid audio for reply " .. tostring(i) .. "/3.")
+                return false
+            end
+            audioCount = audioCount + 1
+        end
+    end
+    if audioCount ~= 0 and audioCount ~= 3 then
+        mwse.log("[Sentient bark ERROR] " .. tostring(speaker) .. ": incomplete three-reply audio.")
+        return false
+    end
+    for i = 1, 3 do
+        local line = replies[i]
+        enqueueSubtitleLine(speaker, line.text, line.audio_duration, line.audio_file, actor, false, true)
+    end
+    return true
+end
+
+tryTriggerMWSEAmbientBark = function(forceImmediate, selfInterlude, foreground)
     local chosenRef, barkMode, distInt, losP, detP = pickMWSEBarkCandidate(false)
     if (not chosenRef) and forceImmediate then
         chosenRef, barkMode, distInt, losP, detP = pickMWSEBarkCandidate(true)
@@ -4250,7 +4850,9 @@ tryTriggerMWSEAmbientBark = function(forceImmediate)
     local env, weatherStr, gameTimeStr, playerJson, nearbyJson = buildMWSEContextSnapshot()
     local targetJson = serializeTargetNPC(chosenRef)
     local cellName = (env and env.cell) or "Vvardenfell"
-    local forceClause = forceImmediate and ',"force_immediate":true' or ''
+    selfInterlude = selfInterlude or barkMode == "self"
+    local forceClause = (forceImmediate and ',"force_immediate":true' or '') .. (selfInterlude and ',"self_interlude":true' or '')
+    if selfInterlude then barkMode = "self" end
 
     local entityType = (chosenRef.object and chosenRef.object.objectType == tes3.objectType.creature) and "Creature" or "NPC"
     local payload = string.format(
@@ -4298,7 +4900,15 @@ tryTriggerMWSEAmbientBark = function(forceImmediate)
         if not actorValid then
             return
         end
-        if resTable.reply and resTable.reply ~= "" then
+        if resTable.status == "error" then
+            mwse.log("[Sentient bark ERROR] " .. tostring(npcName) .. ": " .. tostring(resTable.reason))
+            return
+        end
+        if selfInterlude then
+            if not SX.enqueueBarkInterlude(resTable, resTable.speaker or npcName, chosenRef) then return end
+            npcBarkCooldowns[actorKey] = socket.gettime()
+            nextRadiantAt = math.max(nextRadiantAt, socket.gettime() + 5)
+        elseif resTable.reply and resTable.reply ~= "" then
             npcBarkCooldowns[actorKey] = socket.gettime()
             if not shownStreamedSentences then
                 local spk = resTable.speaker or resTable.display_name or npcName
@@ -4309,30 +4919,40 @@ tryTriggerMWSEAmbientBark = function(forceImmediate)
             npcBarkCooldowns[actorKey] = socket.gettime()
             nextRadiantAt = math.max(nextRadiantAt, socket.gettime() + 5)
         end
-    end, npcName, chosenRef, true)
+    end, npcName, chosenRef, true, foreground)
 
     return true
 end
 
 function SX.tryStartRadiant(now)
+    refreshMWSEGameplayConfig(false)
+    if gameplayCfgMWSE.radiant_rest_enabled and now < (SX.radiantRestUntil or 0) then return false end
+    for _, walk in pairs(SX.meet) do if walk.returning then return false end end
+    if (SX.completedRadiantScenes or 0) >= 2 then
+        SX.completedRadiantScenes = 0
+        if tryTriggerMWSEAmbientBark(true, true) then
+            nextRadiantAt = now + 12
+            return true
+        end
+    end
     local group = collectMWSEListenGroup(SX.HEAR_RANGE, 2, false)
     local allGroups = collectAllMWSEListenGroups(SX.HEAR_RANGE)
-    if #group < 2 and allGroups[1] and #allGroups[1] >= 2 then
-        group = allGroups[1]
+    for _, candidate in ipairs(allGroups) do
+        if #candidate > #group then group = candidate end
     end
     if #group < 2 then return false end
 
     nextRadiantAt = now + math.random(10, 18)
     nextBarkAt = math.max(nextBarkAt, now + math.random(18, 28))
-    activeRadiantNPCs = group
+    activeRadiantNPCs = {} -- Wait for the director to choose the actual cast.
+    SX.radiantGather = {deadline = now + 22}
     isThinking = true
     local env, weatherStr, gameTimeStr, playerJson, nearbyJson = buildMWSEContextSnapshot()
     writeEnvironmentJSON(false)
-    stageMWSEConversationActors(group[1])
     local cellName = env.cell or "Vvardenfell"
     mwse.log("[AI CORE HUB] Triggering radiant conversation (%d actors)", #group)
     local payload = string.format(
-        '{"command":"radiant_conversation","world_id":"%s","active_cell":"%s","weather":"%s","game_time":"%s","participants":%s,"candidate_groups":%s,"player_data":%s,"nearby_entities":%s}',
+        '{"command":"radiant_conversation","mwse_stage":true,"world_id":"%s","active_cell":"%s","weather":"%s","game_time":"%s","participants":%s,"candidate_groups":%s,"player_data":%s,"nearby_entities":%s}',
         escapeJSON(currentWorldId),
         escapeJSON(cellName),
         escapeJSON(weatherStr),
@@ -4346,11 +4966,13 @@ function SX.tryStartRadiant(now)
     if not success then
         isThinking = false
         activeRadiantNPCs = {}
+        SX.radiantGather = nil
         return false
     end
     startPolling(function(resTable)
         if resTable and resTable.status == "skipped" then
             activeRadiantNPCs = {}
+            SX.radiantGather = nil
             if resTable.reason == "player_busy" or resTable.reason == "already_running" then
                 nextRadiantAt = math.min(nextRadiantAt, socket.gettime() + 6)
                 SX.lastAmbientWithMicAt = 0
@@ -4373,12 +4995,27 @@ function SX.tryStartRadiant(now)
                     activeGroup = resolvedRefs
                 end
             end
+            if #activeRadiantNPCs == 0 then activeRadiantNPCs = activeGroup end
             enqueueMultiSpeakerLines(resTable, activeGroup)
+            if resTable and resTable.status == "ok" and type(resTable.lines) == "table" and #resTable.lines >= 2 then
+                SX.completedRadiantScenes = (SX.completedRadiantScenes or 0) + 1
+                if SX.radiantGather then SX.radiantGather.counted = true end
+            end
             local doneAt = socket.gettime()
             nextRadiantAt = doneAt + math.random(10, 18)
             nextBarkAt = math.max(nextBarkAt, doneAt + math.random(18, 28))
         end
     end, getCleanNameForDisplay(group[1]), group[1])
+    return true
+end
+
+function SX.tryIdleSoloBark(now)
+    if now < nextBarkAt or SX.ambientOff or activeConversationNPC or isListeningToConversation
+       or isThinking or micRecording or tes3.menuMode() or isPlayerWeaponOrSpellReady()
+       or activeSubtitleVisible or #subtitleQueue > 0 then return false end
+    if gameplayCfgMWSE.radiant_rest_enabled and now < (SX.radiantRestUntil or 0) then return false end
+    if not tryTriggerMWSEAmbientBark(false, true) then return false end
+    nextBarkAt = now + math.random(16, 28)
     return true
 end
 
@@ -4396,6 +5033,10 @@ startRadiantTimer = function()
             if tes3.menuMode() or activeConversationNPC or isThinking or micRecording then return end
             if isPlayerWeaponOrSpellReady() then return end
             local now = socket.gettime()
+            refreshMWSEGameplayConfig(false)
+            if gameplayCfgMWSE.radiant_rest_enabled and now < (SX.radiantRestUntil or 0) and not continuousMWSEListen then
+                return
+            end
             if continuousMWSEListen then
                 -- Seamless pre-roll: while the final subtitle of an overheard 2+ NPC conversation has <=2.5s left,
                 -- start generating the next turn immediately so NPCs keep talking with zero dead air.
@@ -4431,9 +5072,8 @@ startRadiantTimer = function()
                 if SX.tryStartRadiant(now) then
                     return
                 end
-                nextBarkAt = now + math.random(16, 28)
-                if tryTriggerMWSEAmbientBark() then
-                    return
+                if not SX.tryIdleSoloBark(now) then
+                    nextBarkAt = now + math.random(8, 14)
                 end
             end
         end,
@@ -5054,11 +5694,9 @@ function SX.forceTalk()
         end
         return
     end
-    -- The partner is already answering: let the reply finish.
-    if target == activeConversationNPC then
-        if isThinking and not activeRequestNoStage then return end
-        if (not isThinking) and (activeSubtitleVisible or #subtitleQueue > 0) then return end
-    end
+    SX.directTalk = true
+    local interruptingPartner = target == activeConversationNPC
+        and ((isThinking and not activeRequestNoStage) or activeSubtitleVisible or #subtitleQueue > 0)
     if isThinking then
         if pollingTimer then pollingTimer:cancel(); pollingTimer = nil end
         if activeSocket then activeSocket:close(); activeSocket = nil end
@@ -5078,6 +5716,10 @@ function SX.forceTalk()
     updateMWSEStatusIcon()
     local recent = SX.lastPlayerLine
     SX.lastPlayerLine = nil
+    if interruptingPartner then
+        -- Same socket/voice/queue teardown as a cell exit; stay with this actor for player input.
+        return
+    end
     if recent and recent.unanswered and (socket.gettime() - recent.at) <= 25 then
         mwse.log("[AI CORE HUB] K: %s answers the player's unanswered line", tostring(getCleanNameForDisplay(target)))
         sendConversationTurn(target, recent.text, false)
@@ -5127,73 +5769,53 @@ end
 -- The player says a line in their own voice, written from their race, class, bio, memories
 -- and what just happened. A nearby NPC who heard it may answer (and becomes the partner);
 -- with nobody around it is a line said aloud, like an ambient bark.
--- O feedback: from the key press until the line comes back, the subtitle spot shows
--- "<name>: ." with cycling dots in the player's colour (hidden while another subtitle or a
--- menu is up), so the press is never silent.
-SX.SPEAK_HINT_ID = tes3ui.registerID("Sentient_SpeakHint")
-SX.SPEAK_HINT_LABEL_ID = tes3ui.registerID("Sentient_SpeakHintLabel")
-
-function SX.hideSpeakHint()
-    local multi = tes3ui.findMenu(tes3ui.registerID("MenuMulti"))
-    local el = multi and multi:findChild(SX.SPEAK_HINT_ID)
-    if el then
-        el:destroy()
-        multi:updateLayout()
-    end
-end
-
-function SX.endSpeakHint()
-    if SX.speakHintTimer then SX.speakHintTimer:cancel(); SX.speakHintTimer = nil end
-    pcall(SX.hideSpeakHint)
-end
-
-function SX.tickSpeakHint()
-    local now = socket.gettime()
-    if (not isThinking) or now - SX.speakHintSince > 50 then return SX.endSpeakHint() end
-    local multi = tes3ui.findMenu(tes3ui.registerID("MenuMulti"))
-    if activeSubtitleVisible or tes3.menuMode() or not multi then return SX.hideSpeakHint() end
-    local text = toGameText(SX.speakHintName .. ": " .. string.rep(".", 1 + math.floor((now - SX.speakHintSince) / 0.4) % 3))
-    local label = multi:findChild(SX.SPEAK_HINT_LABEL_ID)
-    if label then
-        if label.text ~= text then
-            label.text = text
-            multi:updateLayout()
+function SX.showPlayerSpeakResult(res, pName)
+    if not res then return end
+    if res.notice then SX.recordStatusError(res.notice); return end
+    if res.auto_talk_streamed then
+        -- Already queued one by one on the same socket. Do not replay the final list.
+        local partner = findNearbyActorByNameOrId(res.auto_talk_partner_id)
+        if partner and partner ~= tes3.player and isActorWithPlayerMWSE(partner, 1000) then
+            if activeConversationNPC and activeConversationNPC ~= partner then releaseMWSEConversationPartner() end
+            activeConversationNPC = partner
+            SX.lastPlayerChatAt = socket.gettime()
         end
+        updateMWSEStatusIcon()
         return
     end
-    local block = multi:createRect({ id = SX.SPEAK_HINT_ID, color = { 0.0, 0.0, 0.0 } })
-    block.alpha = 0.58
-    block.autoWidth = true
-    block.autoHeight = true
-    block.paddingLeft = 14
-    block.paddingRight = 14
-    block.paddingTop = 7
-    block.paddingBottom = 7
-    block.absolutePosAlignX = 0.5
-    block.absolutePosAlignY = 0.86
-    block.consumeMouseEvents = false
-    local lbl = block:createLabel({ id = SX.SPEAK_HINT_LABEL_ID, text = text })
-    lbl.color = { 0.96, 0.84, 0.45 }
-    lbl.consumeMouseEvents = false
-    multi:updateLayout()
-end
-
-function SX.startSpeakHint(pName)
-    SX.endSpeakHint()
-    SX.speakHintName, SX.speakHintSince = pName, socket.gettime()
-    SX.speakHintTimer = timer.start({ type = timer.real, duration = 0.2, iterations = -1, callback = function()
-        if not pcall(SX.tickSpeakHint) then SX.endSpeakHint() end
-    end })
-    if not pcall(SX.tickSpeakHint) then SX.endSpeakHint() end
-end
-
-function SX.showPlayerSpeakResult(res, pName)
-    SX.endSpeakHint()
-    if not res then return end
+    if type(res.auto_talk_lines) == "table" then
+        local lines, speakers, counts = res.auto_talk_lines, {}, {}
+        if #lines ~= 6 then SX.recordStatusError("Auto Talk did not return six lines."); return end
+        for i, line in ipairs(lines) do
+            local playerLine = (i == 1 or i == 4)
+            local ref = playerLine and tes3.player or findNearbyActorByNameOrId(line.speaker_id)
+            if line.is_player ~= playerLine or not ref or (not playerLine and
+                (ref == tes3.player or not isActorWithPlayerMWSE(ref, 1000))) then
+                SX.recordStatusError("Auto Talk: one of the speakers moved away.")
+                return
+            end
+            speakers[i] = ref
+            counts[ref] = (counts[ref] or 0) + 1
+        end
+        if speakers[2] == speakers[3] or speakers[2] ~= speakers[5] or speakers[3] ~= speakers[6]
+            or counts[speakers[2]] ~= 2 or counts[speakers[3]] ~= 2 then
+            SX.recordStatusError("Auto Talk needs two lines per speaker.")
+            return
+        end
+        for i, line in ipairs(lines) do
+            enqueueSubtitleLine(line.speaker, line.text, line.audio_duration, line.audio_file,
+                                speakers[i], line.is_player, true)
+        end
+        if activeConversationNPC and activeConversationNPC ~= speakers[2] then releaseMWSEConversationPartner() end
+        activeConversationNPC = speakers[2]
+        SX.lastPlayerChatAt = socket.gettime()
+        updateMWSEStatusIcon()
+        return
+    end
     local selfLine = (res.display_name == pName)
     local playerText = res.player_text
     if (not playerText or playerText == "") and selfLine then playerText = res.reply end
-    if playerText and playerText ~= "" then
+    if playerText and playerText ~= "" and not res.player_streamed then
         local pAudio = res.player_audio_file or (selfLine and res.audio_file) or nil
         local pDur = res.player_audio_duration or (selfLine and res.audio_duration) or nil
         enqueueSubtitleLine(pName, playerText, pDur, pAudio, tes3.player, true)
@@ -5220,22 +5842,31 @@ function SX.playerSpeak()
     writeEnvironmentJSON(false)
     local partnerId = (activeConversationNPC and (activeConversationNPC.id or (activeConversationNPC.object and activeConversationNPC.object.id))) or ""
     local payload = string.format(
-        '{"command":"player_speak","mode":"player_speak","prompt":"__AUTO_SPEAK__","npc":"%s","npc_id":"player","world_id":"%s","active_cell":"%s","weather":"%s","game_time":"%s","entity_type":"Player","partner_id":"%s","player_data":%s,"nearby_entities":%s}',
+        '{"command":"player_speak","mode":"player_speak","prompt":"__AUTO_SPEAK__","auto_talk_turns":6,"npc":"%s","npc_id":"player","world_id":"%s","active_cell":"%s","weather":"%s","game_time":"%s","entity_type":"Player","partner_id":"%s","player_data":%s,"nearby_entities":%s}',
         escapeJSON(pName), escapeJSON(currentWorldId), escapeJSON(env.cell), escapeJSON(weatherStr),
         escapeJSON(gameTimeStr), escapeJSON(partnerId), playerJson, nearbyJson
     )
     local ok, err = handleRequestPayload(payload)
     if not ok then
         isThinking = false
-        tes3.messageBox("AI backend error: %s", tostring(err))
+        mwse.log("[Sentient connection ERROR] %s", tostring(err))
+        SX.recordStatusError("Cannot reach the dialogue service")
+        if tes3.menuMode() then tes3.messageBox("%s", "Cannot reach the dialogue service") end
+        updateMWSEStatusIcon()
         return
     end
-    SX.startSpeakHint(pName)
-    startPolling(function(res) SX.showPlayerSpeakResult(res, pName) end, pName, nil)
+    startPolling(function(res) SX.showPlayerSpeakResult(res, pName) end, pName, nil, false, true)
 end
 
 local saveSeqCounter = 0
+event.register(tes3.event.loaded, function()
+    SX.meet, SX.staged = {}, {}
+    SX.chatterSaved = {}   -- the loaded save holds the real Hello values; old references are gone
+end)
+
 event.register(tes3.event.save, function(e)
+    SX.finishMeetFrame({}, true)
+    SX.restoreChatter()   -- never write a muted Hello into the save; the next line tick mutes again
     isSaveLoading = true
     timer.start({
         duration = 1.0,
@@ -5380,7 +6011,17 @@ event.register(tes3.event.cellChanged, function(e)
     end
     local eventText = string.format("%s traveled from %s to %s.", playerName, fromCell, toCell)
     mwse.log("[AI CORE HUB] Cell transition event: %s", eventText)
-    recordEvent(eventText)
+    if e.cell and e.cell.isInterior then
+        -- Capture detection on arrival. Someone left behind is not a witness to the destination.
+        local env = scanEnvironment()
+        local payload = string.format(
+            '{"command":"record_event","world_id":"%s","active_cell":"%s","room_arrival":{"from_cell":"%s","to_cell":"%s","interior":true},"nearby_entities":%s,"player_data":%s}',
+            escapeJSON(currentWorldId), escapeJSON(toCell), escapeJSON(fromCell), escapeJSON(toCell),
+            serializeNearbyEntities(env), serializePlayerDataJSON(env))
+        enqueuePayload(payload)
+    else
+        recordEvent(eventText)
+    end
     writeEnvironmentJSON(true)
     if bothExterior then
         local now = socket.gettime()
@@ -5923,16 +6564,21 @@ event.register("bookGetText", function(e)
     end
 end)
 event.register(tes3.event.uiObjectTooltip, function(e)
-    if not e.reference or not e.reference.object then return end
-    -- GENERATED_NAMES_ENABLED off: leave the game's own tooltip names alone.
+    if not e.reference or not e.reference.object or not e.tooltip then return end
+    local object = e.reference.object
+    -- Generated identity belongs only to actors; preserve native object and console labels.
+    if object.objectType ~= tes3.objectType.npc and object.objectType ~= tes3.objectType.creature then return end
     if not gameplayCfgMWSE.generated_names_enabled then return end
+    local console = tes3ui.findMenu("MenuConsole")
+    if console and console.visible then return end
     local customName = lookupMWSECustomActorName(e.reference)
     local displayName = customName or getCleanNameForDisplay(e.reference)
-    if displayName and displayName ~= e.reference.object.name then
+    if type(displayName) ~= "string" then return end
+    local cleaned = displayName:match("^%s*(.-)%s*$")
+    if cleaned == "" or cleaned:lower() == "unknown" or cleaned:lower() == "unnamed" then return end
+    if cleaned ~= object.name then
         local nameLabel = e.tooltip:findChild(tes3ui.registerID("HelpMenu_name"))
-        if nameLabel then
-            nameLabel.text = displayName
-        end
+        if nameLabel then nameLabel.text = cleaned end
     end
 end)
 event.register(tes3.event.calcRestInterrupt, function(e)
@@ -5955,13 +6601,20 @@ event.register(tes3.event.restInterrupt, function(e)
     mwse.log("[AI CORE HUB] Rest interrupted event: %s", eventText)
     recordEvent(eventText)
 end)
-event.register("simulate", function()
+event.register("simulate", function(e)
+    SX.frameSeconds = e.delta
     if not tes3.player or not tes3.mobilePlayer then return end
+    SX.meetClock = (SX.meetClock or 0) + math.max(0, math.min(0.25, tonumber(e.delta) or 0))
     refreshMWSEGameplayConfig(false)
     pruneAbsentMWSESpeakers()
     pcall(updateMWSEActiveNpcLabel)
     pcall(flushQueuedMWSETypedText)
     pcall(tickMWSEDialogueChat)
+    local gather = SX.radiantGather
+    local gathering = gather and gather.refs and not gather.started
+    local groupPlaying = (isThinking or #subtitleQueue > 0 or activeSubtitleVisible)
+        and (gathering or #(activeRadiantNPCs or {}) > 0 or #(currentListeningToConversationNPCs or {}) > 0)
+    if not activeConversationNPC and not groupPlaying then SX.finishMeetFrame({}, false) end
     if activeConversationNPC then
         if not isActorWithPlayerMWSE(activeConversationNPC, MWSE_CONVERSATION_RANGE) then
             if micToggleActive then
@@ -5982,11 +6635,15 @@ event.register("simulate", function()
             return
         end
         stageMWSEConversationActors(activeConversationNPC)
-    elseif (activeRadiantNPCs and #activeRadiantNPCs > 0) or (currentListeningToConversationNPCs and #currentListeningToConversationNPCs > 0) then
+    elseif gathering or (activeRadiantNPCs and #activeRadiantNPCs > 0) or (currentListeningToConversationNPCs and #currentListeningToConversationNPCs > 0) then
         if isThinking or (#subtitleQueue > 0) or activeSubtitleVisible then
-            stageMWSEConversationActors(lastHeardMWSEActor or currentListeningToConversationNPCs[1] or activeRadiantNPCs[1])
+            stageMWSEConversationActors(SX.pendingFacingSpeaker or lastHeardMWSEActor
+                or currentListeningToConversationNPCs[1] or activeRadiantNPCs[1])
         elseif activeRadiantNPCs and #activeRadiantNPCs > 0 then
             activeRadiantNPCs = {}
+            SX.radiantGather = nil
+            -- This branch is reached only after playback drained and the normal meet frame released.
+            SX.radiantRestUntil = socket.gettime() + 20
         end
     end
     updateMWSEStatusIcon()

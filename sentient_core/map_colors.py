@@ -1,6 +1,6 @@
 """Sentient Map Engine: colour core, shared by all seven games and stamped into each game's package.
 
-The master copy lives in ``C:\\BETHESDA MODDING\\Sentient Map Engine``. Edit it there and run ``stamp.py``.
+Shared portable map colour module.
 Never edit the stamped copies in the games.
 
 What it reproduces, engine by engine:
@@ -595,14 +595,14 @@ class Tes4LandColors:
         c, d = alpha.get(j + x0, 0.0), alpha.get(j + x1, 0.0)
         return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty
 
-    def paint(self, picture, size: int = 256, gx: float = 0.0, gy: float = 0.0) -> bytes:
+    def paint(self, picture, size: int = 1024, gx: float = 0.0, gy: float = 0.0) -> bytes:
         """One cell of ground, tiled from the real landscape textures the way the GECK blends them.
 
         ``size`` pixels on a side (256 for a local cell). Hues stay the texture's: a small contrast and
         vibrance lift only, no green tint. Four tiles across a quadrant, point-sampled, so a 128px
         texture's grain is still visible in the bake and is not averaged back to a flat colour."""
         out = bytearray(size * size * 3)
-        repeats = 4.0  # Four original texture repeats across each cell.
+        repeats = 8.0  # Keep the landscape grain visible at normal local-map zoom.
         sources = set(self.base_fid.values()) | {layer["fid"] for layer in self.layer_src} | {None}
         textures = {fid: _ground_picture(picture, fid) for fid in sources}
         bases = [(textures[self.base_fid.get(q)], self.base.get(q, self.default)) for q in range(4)]

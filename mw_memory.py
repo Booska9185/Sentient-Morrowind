@@ -266,7 +266,7 @@ def _safe_add_column(cur, table: str, col: str, col_def: str) -> None:
 #
 # Until 2026-11-30 both engines sent vanilla lines to `record_dialogue` with the
 # dialogue *type* as the prompt ("Voice" for idle barks, "Greeting", "Dialogue").
-# The daemon stored that word as something the player said ("Booska: Voice"),
+# The daemon stored that word as something the player said ("Player: Voice"),
 # 537 times across 69 world databases.  Compression then turned it into lore:
 # summaries about "the dangers of the Voice", organic quests named "Echoes of
 # the Voice", DM notes and Quest Journal lines ("Inquired about 'Voice'").
@@ -571,9 +571,9 @@ _ACTOR_NAMES_EXPORT_LOCK = threading.Lock()
 
 
 def get_actor_names_export_path() -> str:
-    from mw_ipc import openmw_runtime_path
-    default = os.path.join("Data Files", "scripts", "sentient_morrowind", "actor_names.json")
-    return openmw_runtime_path("actor_names.json", default)
+    selected = os.environ.get("SENTIENT_MORROWIND_OPENMW_DATA_LOCAL")
+    base = selected if selected else "Data Files"
+    return os.path.join(base, "scripts", "sentient_morrowind", "actor_names.json")
 
 
 def export_active_actor_names(world_id: str) -> dict[str, str]:
@@ -589,7 +589,12 @@ def export_active_actor_names(world_id: str) -> dict[str, str]:
                     "SELECT id, name, world_id FROM character_names ORDER BY (world_id = ?) ASC",
                     (world_id,),
                 )
-                for row in cur.fetchall():
+                rows = cur.fetchall()
+                # Native MWSE already uses a unique reference ID. Prefer exact canonical
+                # rows over historical duplicated ref#ref aliases in the same world.
+                rows.sort(key=lambda row: (str(row[2]) == str(world_id),
+                    "#" not in str(row[0]) or str(row[0]).split("#", 1)[0].casefold() != str(row[0]).split("#", 1)[-1].casefold()))
+                for row in rows:
                     raw_id = str(row[0] or "").strip()
                     disp = str(row[1] or "").strip()
                     if not raw_id or not disp:
@@ -667,9 +672,12 @@ def get_or_assign_stable_actor_name(
         return base_name
     try:
         cur = db.cursor()
+        # Read legacy duplicate keys without mutating historical save data.
+        legacy_id = f"{storage_id}#{storage_id}" if "#" not in storage_id else storage_id
         cur.execute(
-            "SELECT name FROM character_names WHERE id=? ORDER BY (world_id = ?) DESC LIMIT 1",
-            (storage_id, world_id),
+            "SELECT name FROM character_names WHERE id IN (?,?) "
+            "ORDER BY (world_id = ?) DESC, (id = ?) DESC LIMIT 1",
+            (storage_id, legacy_id, world_id, storage_id),
         )
         existing = cur.fetchone()
         if existing and existing[0]:

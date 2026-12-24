@@ -4,10 +4,89 @@
 local self  = require('openmw.self')
 local types = require('openmw.types')
 local core  = require('openmw.core')
+local I     = require('openmw.interfaces')
 
 local stagedUntil = 0
 local lookTarget  = nil
 local aiPaused    = false
+-- Walk-over / return (AI Travel). home = where this actor stood before walking to a conversation.
+local home        = nil   -- saved position and cell before conversation travel
+local walkDest    = nil
+local walkUntil   = 0
+local walkReason  = nil   -- "meet" | "return"
+local WALK_ARRIVE = 110
+local WALK_TIMEOUT = 25
+-- Vanilla greeting / idle-voice mute while Sentient talks (Hello AI stat 0 = no greeting, no idle voice).
+local chatterUntil = 0
+local savedHelloModifier = nil
+
+local function setChatterMuted(mute)
+    local ok, err = pcall(function()
+        local hello = types.Actor.stats.ai.hello(self)
+        if mute and savedHelloModifier == nil then
+            savedHelloModifier = hello.modifier
+            hello.modifier = -hello.base
+        elseif (not mute) and savedHelloModifier ~= nil then
+            hello.modifier = savedHelloModifier
+            savedHelloModifier = nil
+        end
+    end)
+    if not ok then
+        print("[SENTIENT_ACTOR CHATTER] Hello stat change failed for '" .. tostring(self.recordId) .. "': " .. tostring(err))
+    end
+end
+
+local function startWalk(dest, reason)
+    local ok, err = pcall(function()
+        I.AI.startPackage({ type = "Travel", destPosition = dest, cancelOther = false })
+    end)
+    if not ok then
+        print("[SENTIENT_ACTOR WALK] Travel package failed for '" .. tostring(self.recordId) .. "' (" .. reason .. "): " .. tostring(err))
+        return false
+    end
+    walkDest, walkReason = dest, reason
+    walkUntil = core.getRealTime() + WALK_TIMEOUT
+    return true
+end
+
+local function stopWalk(why)
+    local ok, err = pcall(function() I.AI.removePackages("Travel") end)
+    if not ok then
+        print("[SENTIENT_ACTOR WALK] could not remove Travel package for '" .. tostring(self.recordId) .. "': " .. tostring(err))
+    end
+    if why then
+        print("[SENTIENT_ACTOR WALK] '" .. tostring(self.recordId) .. "' " .. tostring(walkReason) .. " walk ended: " .. why)
+    end
+    walkDest, walkReason, walkUntil = nil, nil, 0
+end
+
+-- Returns true while a walk is in progress (staging must not freeze the actor then).
+local function walkTick()
+    if not walkDest then return false end
+    local now = core.getRealTime()
+    if home and self.cell ~= home.cell then
+        stopWalk("left the original cell")
+        home = nil
+        return false
+    end
+    if (self.position - walkDest):length() <= (walkReason == "return" and 48 or WALK_ARRIVE) then
+        local reason = walkReason
+        stopWalk(nil)
+        if reason == "return" then home = nil end
+        return false
+    end
+    if now >= walkUntil then
+        local reason = walkReason
+        stopWalk("timed out after " .. WALK_TIMEOUT .. " s")
+        if reason == "return" then home = nil end
+        return false
+    end
+    if aiPaused then
+        pcall(function() if self.enableAI then self:enableAI(true) end end)
+        aiPaused = false
+    end
+    return true
+end
 
 local function setStandardAIEnabled(enabled)
     pcall(function()
@@ -35,7 +114,19 @@ end
 
 return {
     engineHandlers = {
+        -- A save made mid-scene stores the muted Hello stat; keep the original with it so it comes back.
+        onSave = function()
+            return { savedHelloModifier = savedHelloModifier }
+        end,
+        onLoad = function(saved)
+            if saved and saved.savedHelloModifier ~= nil then
+                savedHelloModifier = saved.savedHelloModifier
+                chatterUntil = 0   -- restored on the first update after loading
+            end
+        end,
         onUpdate = function(dt)
+            if savedHelloModifier ~= nil and core.getRealTime() >= chatterUntil then setChatterMuted(false) end
+            if walkTick() then return end
             if stagedUntil <= 0 then
                 if aiPaused then setStandardAIEnabled(true) end
                 return
@@ -79,6 +170,16 @@ return {
         end,
     },
     eventHandlers = {
+        Sentient_ChatterMute = function(data)
+            local seconds = tonumber(data and data.seconds) or 0
+            if seconds > 0 then
+                chatterUntil = math.max(chatterUntil, core.getRealTime() + seconds)
+                setChatterMuted(true)
+            else
+                chatterUntil = 0
+                setChatterMuted(false)
+            end
+        end,
         Sentient_StageActor = function(data)
             if not data then return end
             local dur = tonumber(data.duration) or 8.0
@@ -88,6 +189,22 @@ return {
             end
             if not isInCombat() then
                 setStandardAIEnabled(false)
+            end
+        end,
+        Sentient_MeetAt = function(data)
+            if not data or not data.dest then return end
+            if home or walkDest or isInCombat() then return end  -- already walked over / walking for this scene
+            home = { pos = self.position, cell = self.cell }
+            if not startWalk(data.dest, "meet") then home = nil end
+        end,
+        Sentient_ReturnHome = function()
+            if walkReason == "meet" then stopWalk("scene ended before arrival") end
+            if home and not walkDest then
+                if self.cell == home.cell and not isInCombat() and (self.position - home.pos):length() > 48 then
+                    if not startWalk(home.pos, "return") then home = nil end
+                else
+                    home = nil
+                end
             end
         end,
         Sentient_UnstageActor = function()

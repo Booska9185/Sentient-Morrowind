@@ -340,47 +340,30 @@ local function actorHasLineOfSight(first, second)
 end
 
 local function findNearbyActorByNameOrId(nameOrId)
-    if not nameOrId or nameOrId == "" or not nearby.actors then return nil end
-    local targetLower = tostring(nameOrId):lower()
-    local baseId, instId = targetLower:match("^(.-)#(.*)$")
-
-    -- 1. Exact instance_id match ("recordId#instance_id" or plain actor.id)
-    for _, actor in ipairs(nearby.actors) do
-        if isLivingActor(actor) then
-            local aInst = tostring(actor.id or ""):lower()
-            if aInst ~= "" then
-                if instId and instId ~= "" and aInst == instId then
-                    return actor
-                end
-                if aInst == targetLower then
-                    return actor
-                end
+    if not nameOrId or nameOrId=="" or not nearby.actors then return nil end
+    local wanted=tostring(nameOrId):lower()
+    local base,inst=wanted:match("^(.-)#(.+)$")
+    local exact,record,name=nil,nil,nil
+    local exactCount,recordCount,nameCount=0,0,0
+    for _,actor in ipairs(nearby.actors) do
+        if isLivingActor(actor) and actor~=self then
+            local native=tostring(actor.id or ""):lower()
+            local rec=tostring(actor.recordId or ""):lower()
+            if (inst and native==inst and rec==base) or (not inst and native==wanted) then
+                exact=actor;exactCount=exactCount+1
+            elseif not inst and rec==wanted then
+                record=actor;recordCount=recordCount+1
+            elseif not inst then
+                local display=sentSer.getNPCName(actor)
+                if display and display:lower()==wanted then name=actor;nameCount=nameCount+1 end
             end
         end
     end
-
-    -- 2. Fallback to exact recordId match (stripped baseId if "#..." present, else targetLower)
-    local recTarget = (baseId and baseId ~= "") and baseId or targetLower
-    for _, actor in ipairs(nearby.actors) do
-        if isLivingActor(actor) then
-            if actor.recordId and actor.recordId:lower() == recTarget then
-                return actor
-            end
-        end
-    end
-
-    -- 3. Fallback to display name match
-    for _, actor in ipairs(nearby.actors) do
-        if isLivingActor(actor) then
-            local aName = sentSer.getNPCName(actor)
-            if aName and aName:lower() == recTarget then
-                return actor
-            end
-            if recTarget ~= targetLower and aName and aName:lower() == targetLower then
-                return actor
-            end
-        end
-    end
+    if exactCount==1 then return exact end
+    if exactCount>1 or inst then return nil end
+    if recordCount==1 then return record end
+    if recordCount>1 then return nil end
+    if nameCount==1 then return name end
     return nil
 end
 
@@ -754,41 +737,10 @@ local function renderSubtitle(speaker, text, isPlayer)
     end)
     if ok and el then
         subtitleElement = el
-    else
-        showNotice(line)
+        return true
     end
-end
-
-local function emitHostAudioFallback(audioFile)
-    if not audioFile or audioFile == "" then return end
-    reqCounter = reqCounter + 1
-    local hId = "aud_" .. tostring(os.time()) .. "_" .. tostring(reqCounter)
-    local payload = string.format(
-        '{"command":"play_host_audio","audio_file":"%s","request_id":"%s"}',
-        sentIPC.escapeJSON(audioFile), sentIPC.escapeJSON(hId)
-    )
-    sentIPC.emit(payload, hId)
-end
-
-local function playAmbientOrHostAudio(audioFile)
-    local started = false
-    pcall(function()
-        if ambient and ambient.say then
-            ambient.say(audioFile)
-            if ambient.isSayActive and ambient.isSayActive() then
-                started = true
-            end
-        end
-        if (not started) and ambient and ambient.playSoundFile then
-            ambient.playSoundFile(audioFile, { volume = 1.0 })
-            if ambient.isSoundFilePlaying and ambient.isSoundFilePlaying(audioFile) then
-                started = true
-            end
-        end
-    end)
-    if not started then
-        emitHostAudioFallback(audioFile)
-    end
+    print("[SENTIENT PLAYBACK ERROR] HUD for " .. tostring(speaker) .. ": " .. tostring(el or "no UI element"))
+    return false
 end
 
 local function isVoicePlaying(actor, file)
@@ -801,25 +753,33 @@ local function isVoicePlaying(actor, file)
     return ok and playing == true
 end
 
-local function playVoiceFile(actorRef, audioFile, duration)
-    if not voiceEnabled or not audioFile or audioFile == "" then return end
-    currentPlayingVoice = audioFile
-    if actorRef and not isPlayerActor(actorRef) then
-        local targetObj = actorRef.object or actorRef
-        currentVoiceActor = targetObj
-        pcall(function()
-            core.sendGlobalEvent("Sentient_SayVoice", { target = targetObj, file = audioFile })
-            print(string.format("[SENTIENT_VOICE] Dispatched 3D Sentient_SayVoice for '%s' with '%s'", tostring(targetObj.recordId or targetObj), tostring(audioFile)))
-        end)
-        pendingVoiceCheck = {
-            actor   = targetObj,
-            file    = audioFile,
-            checkAt = core.getRealTime() + 0.25,
-            duration = duration,
-        }
-    else
-        playAmbientOrHostAudio(audioFile)
+local function playVoiceFile(actorRef, audioFile, speaker, isPlayer)
+    if not voiceEnabled or not audioFile or audioFile == "" then return true end
+    local target
+    if not isPlayer then
+        if not actorRef then
+            print("[SENTIENT PLAYBACK ERROR] Missing NPC for voice: " .. tostring(speaker))
+            return false
+        end
+        target = actorRef.object or actorRef
     end
+    local ok, err = pcall(function()
+        if target then
+            core.sendGlobalEvent("Sentient_SayVoice", { target = target, file = audioFile })
+        else
+            ambient.say(audioFile)
+        end
+    end)
+    if not ok then
+        print("[SENTIENT PLAYBACK ERROR] " .. tostring(speaker) .. ": " .. tostring(err))
+        return false
+    end
+    currentPlayingVoice = audioFile
+    currentVoiceActor = target
+    pendingVoiceCheck = {
+        actor = target, file = audioFile, speaker = speaker, deadline = core.getRealTime() + 1.0,
+    }
+    return true
 end
 
 local function enqueueSubtitleLine(speaker, text, duration, audioFile, actorRef, isPlayer, noStage)
@@ -998,6 +958,82 @@ local function releaseConversationPartner()
     -- A pending offer is bound to its NPC and survives a partner switch (SX.setOffer).
 end
 
+-- Strict automatic scene delivery: a qualified reference must not fall back to a different actor.
+function SX.findAutoTalkActor(wireId)
+    local wanted = tostring(wireId or ""):lower()
+    if wanted == "" then return nil end
+    local base, inst = wanted:match("^(.-)#(.+)$")
+    local exact, exactCount, records, recordCount = nil, 0, nil, 0
+    for _,actor in ipairs(nearby.actors or {}) do
+        if isLivingActor(actor) and actor ~= self then
+            local native = tostring(actor.id or ""):lower()
+            local record = tostring(actor.recordId or ""):lower()
+            if (inst and native==inst and record==base) or (not inst and native==wanted) then
+                exact=actor;exactCount=exactCount+1
+            elseif not inst and record==wanted then
+                records=actor;recordCount=recordCount+1
+            end
+        end
+    end
+    if exactCount==1 then return exact end
+    if exactCount>1 or inst then return nil end
+    if recordCount==1 then return records end
+    return nil
+end
+
+function SX.validateAutoTalkLine(line,index,state)
+    if type(line)~="table" or type(line.text)~="string" or not line.text:match("%S")
+        or type(line.speaker)~="string" or not line.speaker:match("%S") or index<1 or index>6 then return nil end
+    local playerLine=(index==1 or index==4)
+    if line.is_player~=nil and line.is_player~=playerLine then return nil end
+    if (line.speaker_id=="player")~=playerLine then return nil end
+    local actor=playerLine and self or SX.findAutoTalkActor(line.speaker_id)
+    if not actor or (not playerLine and not SX.canHear(actor,1000)) then return nil end
+    if index==3 and actor==state.refs[2] then return nil end
+    if index==5 and actor~=state.refs[2] then return nil end
+    if index==6 and actor~=state.refs[3] then return nil end
+    if state.refs[index] and (state.refs[index]~=actor or state.texts[index]~=line.text) then return nil end
+    state.refs[index]=actor;state.texts[index]=line.text
+    return actor
+end
+
+function SX.queueAutoTalkLine(line,index,state)
+    local actor=SX.validateAutoTalkLine(line,index,state)
+    if not actor then state.failed=true;return false end
+    local playerLine=index==1 or index==4
+    if not playerLine then rememberActorCustomName(actor,line.speaker,line.speaker_id) end
+    enqueueSubtitleLine(line.speaker,line.text,line.audio_duration,line.audio_file,actor,playerLine,true)
+    state.queued=index
+    return true
+end
+
+function SX.finishAutoTalk(decoded)
+    local state=SX.autoTalkStream or {refs={},texts={},queued=0}
+    SX.autoTalkStream=nil;SX.autoTalkReqId=nil
+    local lines=decoded.auto_talk_lines
+    if decoded.notice then showNotice(decoded.notice);updateStatusIcon(nil);return end
+    if state.failed or type(lines)~="table" or #lines~=6 then
+        showNotice("Auto Talk did not return six valid lines.");updateStatusIcon(nil);return
+    end
+    -- Validate the whole final cast before displaying any unshown lines.
+    for idx,line in ipairs(lines) do
+        if not SX.validateAutoTalkLine(line,idx,state) then
+            showNotice("Auto Talk: a speaker moved away or became ambiguous.");updateStatusIcon(nil);return
+        end
+    end
+    for idx=state.queued+1,#lines do
+        if not SX.queueAutoTalkLine(lines[idx],idx,state) then
+            showNotice("Auto Talk: a speaker moved away.");updateStatusIcon(nil);return
+        end
+    end
+    local partner=state.refs[2]
+    if partner and SX.canHear(partner,1000) then
+        if activeNPC and activeNPC~=partner then releaseConversationPartner() end
+        activeNPC=partner;SX.lastPlayerChatAt=core.getRealTime();SX.lastPlayerLine=nil
+    end
+    radiantTimer=0;barkTimer=0;updateStatusIcon(nil)
+end
+
 local function sendIPCRequest(payload, callback, reqId, speakerFallback, targetActor)
     currentReqId          = reqId
     pendingCallback       = callback
@@ -1035,7 +1071,7 @@ local function handleTradePrompts(decoded, offerNpc)
     SX.setOffer(decoded, offerNpc or streamTargetActor or activeNPC)
 end
 
-sendAIRequest = function(promptText, isSystemMsg)
+sendAIRequest = function(promptText, isSystemMsg, tradeReceipt)
     if not promptText or promptText == "" then return end
     isThinking = true
     local reqType = lastRequestType
@@ -1074,8 +1110,13 @@ sendAIRequest = function(promptText, isSystemMsg)
         reqCounter = reqCounter + 1
         local reqId = tostring(os.time()) .. "_" .. tostring(reqCounter)
         local modeClause = (reqType == "player_speak" or reqType == "thoughts") and ',"mode":"player_speak"' or ''
+        if reqType == "player_speak" and promptText == "__AUTO_SPEAK__" then
+            modeClause = modeClause .. ',"auto_talk_turns":6'
+            SX.autoTalkReqId=reqId;SX.autoTalkStream={refs={},texts={},queued=0}
+        end
         if reqType == "player_speak" and SX.autoSpeakPartner and isLivingActor(SX.autoSpeakPartner) then
-            modeClause = modeClause .. string.format(',"partner_id":"%s"', sentIPC.escapeJSON(tostring(SX.autoSpeakPartner.recordId or "")))
+            local partnerId=tostring(SX.autoSpeakPartner.id or SX.autoSpeakPartner.recordId or "")
+            modeClause = modeClause .. string.format(',"partner_id":"%s"', sentIPC.escapeJSON(partnerId))
         end
         SX.autoSpeakPartner = nil
         -- DIALOGUE_CHAT_VOICE=false keeps "* Chat *" in the dialogue menu text-only.
@@ -1104,6 +1145,10 @@ sendAIRequest = function(promptText, isSystemMsg)
             sentIPC.toJSON(pDataFull), sentIPC.toJSON(targetData or {}), sentIPC.toJSON(nearbyData)
         )
 
+        if tradeReceipt then
+            payload = payload:sub(1, -2) .. ',"trade_receipt":' .. sentIPC.toJSON(tradeReceipt) .. '}'
+        end
+
         local fallbackSpeaker = (reqType == "describe") and "Scene" or npcName
         sendIPCRequest(payload, function(raw, reqErr, decoded)
             isThinking = false
@@ -1130,6 +1175,10 @@ sendAIRequest = function(promptText, isSystemMsg)
                     updateStatusIcon(nil)
                     return
                 end
+                if reqType=="player_speak" and promptText=="__AUTO_SPEAK__" then
+                    SX.finishAutoTalk(decoded)
+                    return
+                end
                 local reply = decoded.reply or sentIPC.extractReply(raw) or raw
                 local pName = (pDataFull and pDataFull.name) or "Player"
                 local dispName = decoded.display_name or fallbackSpeaker
@@ -1141,10 +1190,10 @@ sendAIRequest = function(promptText, isSystemMsg)
                 -- A generated player line (O) is shown even without audio; a typed or spoken
                 -- line is already on screen and is never shown twice.
                 if reqType == "player_speak" and decoded.player_text and decoded.player_text ~= ""
-                   and decoded.player_text ~= promptText then
+                   and decoded.player_text ~= promptText and not decoded.player_streamed then
                     enqueueSubtitleLine(pName, decoded.player_text, playerDur, playerAudio, self, true)
                 end
-                if reqType == "player_speak" and dispName == pName and reply == promptText then
+                if reqType == "player_speak" and dispName == pName and (reply == promptText or decoded.player_streamed) then
                     reply = nil
                 end
 
@@ -1192,6 +1241,7 @@ sendAIRequest = function(promptText, isSystemMsg)
                 radiantTimer = 0
                 barkTimer = 0
             else
+                if SX.autoTalkReqId==reqId then SX.autoTalkReqId=nil;SX.autoTalkStream=nil end
                 showNotice(tostring(reqErr or "AI provider unavailable."))
             end
         end, reqId, fallbackSpeaker, targetNPC)
@@ -1396,94 +1446,7 @@ local function isSameCellActor(actor)
     return sharesPlayerSpace(actor)
 end
 
-local function collectListenGroup(maxRadius, minCount, preferCrosshair)
-    local candidates = {}
-    if not nearby.actors then return candidates end
-    local limitDist = maxRadius or 1800
-    for _, actor in ipairs(nearby.actors) do
-        if isLivingActor(actor)
-           and isSameCellActor(actor)
-           and SX.canHear(actor, limitDist) then
-            table.insert(candidates, actor)
-        end
-    end
-    if #candidates < (minCount or 1) then return {} end
-
-    local pairDist = SX.PAIR_RANGE
-    local anchor = nil
-    local foundPair = false
-
-    if preferCrosshair then
-        local lookTarget = sentSer.performEyeRaycast and sentSer.performEyeRaycast()
-        if lookTarget and isLivingActor(lookTarget) and isSameCellActor(lookTarget) then
-            anchor = lookTarget
-            for _, other in ipairs(candidates) do
-                if other ~= anchor and (other.position - anchor.position):length() <= pairDist and actorHasLineOfSight(anchor, other) then
-                    foundPair = true
-                    break
-                end
-            end
-        end
-        if not anchor then
-            table.sort(candidates, function(a, b)
-                return (a.position - self.position):length() < (b.position - self.position):length()
-            end)
-            for i = 1, #candidates do
-                for j = i + 1, #candidates do
-                    if (candidates[i].position - candidates[j].position):length() <= pairDist and actorHasLineOfSight(candidates[i], candidates[j]) then
-                        anchor = candidates[i]
-                        foundPair = true
-                        break
-                    end
-                end
-                if foundPair then break end
-            end
-            if not anchor then
-                anchor = candidates[1]
-            end
-        end
-    else
-        for i = #candidates, 2, -1 do
-            local j = math.random(i)
-            candidates[i], candidates[j] = candidates[j], candidates[i]
-        end
-        anchor = candidates[1]
-        for i = 1, #candidates do
-            for j = i + 1, #candidates do
-                if (candidates[i].position - candidates[j].position):length() <= pairDist and actorHasLineOfSight(candidates[i], candidates[j]) then
-                    anchor = candidates[i]
-                    foundPair = true
-                    break
-                end
-            end
-            if foundPair then break end
-        end
-    end
-
-    if (minCount or 1) >= 2 and not foundPair then
-        return {}
-    end
-
-    -- Gather up to 5 actors in the same cell who are near each other and have line of sight
-    local others = {}
-    for _, cand in ipairs(candidates) do
-        if cand ~= anchor then
-            local d = (cand.position - anchor.position):length()
-            if d <= pairDist and actorHasLineOfSight(anchor, cand) then
-                table.insert(others, { actor = cand, dist = d })
-            end
-        end
-    end
-    table.sort(others, function(a, b) return a.dist < b.dist end)
-
-    local group = { anchor }
-    for _, item in ipairs(others) do
-        if #group >= 5 then break end
-        table.insert(group, item.actor)
-    end
-    if #group < (minCount or 1) then return {} end
-    return group
-end
+local collectListenGroup
 
 local function getActorInstanceKey(actor)
     if not actor then return "" end
@@ -1497,112 +1460,136 @@ local function getBarkActorKey(actor)
     return tostring(actor.id or actor.recordId or actor)
 end
 
+-- Only door geometry is tested, not actors' or player's line of sight.
+-- The three slabs form a finite 3D door volume; a nearby door off to the side is not a barrier.
+function SX.castDoorSeparates(a, b, doors)
+    for _, door in ipairs(doors) do
+        local dx,dy = a.x-door.x,a.y-door.y
+        local ex,ey = b.x-door.x,b.y-door.y
+        local ax,ay = dx*door.c+dy*door.s,-dx*door.s+dy*door.c
+        local bx,by = ex*door.c+ey*door.s,-ex*door.s+ey*door.c
+        local enter,leave = 0,1
+        local function clip(p0,p1,lo,hi)
+            local delta=p1-p0
+            if math.abs(delta) < 0.00001 then return p0 >= lo and p0 <= hi end
+            local t0,t1=(lo-p0)/delta,(hi-p0)/delta
+            if t0 > t1 then t0,t1=t1,t0 end
+            enter,leave=math.max(enter,t0),math.min(leave,t1)
+            return enter <= leave
+        end
+        -- Do not block an actor standing in the threshold from either side.
+        if clip(ax,bx,door.minX,door.maxX) and clip(ay,by,door.minY,door.maxY)
+           and clip(a.z+56,b.z+56,door.minZ,door.maxZ)
+           and enter > 0.015 and leave < 0.985 then return true end
+    end
+    return false
+end
+
+function SX.castClosedDoors(cell, pPos, radius)
+    local doors = {}
+    if not cell or cell.isExterior then return doors end
+    for _, ref in ipairs(nearby.doors or {}) do
+        local ok, entry = pcall(function()
+            if not ref.enabled or not ref.cell or ref.cell.id ~= cell.id
+               or (ref.position-pPos):length() > radius+250
+               or types.Door.isTeleport(ref) then return nil end
+            local locked = types.Lockable and types.Lockable.isLocked(ref)
+            if not locked and not types.Door.isClosed(ref) then return nil end
+            local box = ref:getBoundingBox()
+            local c,h = box.center,box.halfSize
+            if h.x <= 0 or h.y <= 0 or h.z < 17 then return nil end
+            return {x=c.x,y=c.y,c=1,s=0,minX=-h.x,maxX=h.x,
+                    minY=-h.y,maxY=h.y,minZ=c.z-h.z,maxZ=c.z+h.z}
+        end)
+        if ok and entry then doors[#doors+1]=entry end
+    end
+    return doors
+end
+
 local function collectAllListenGroups(maxRadius)
-    local groups = {}
-    if not nearby.actors then return groups end
     local limitDist = maxRadius or 1800
     local pairDist = SX.PAIR_RANGE
-    local maxGroups = 4
-    local maxGroupSize = 5
-
-    local candidates = {}
-    local candidateByKey = {}
-    for _, actor in ipairs(nearby.actors) do
-        if isLivingActor(actor)
-           and isSameCellActor(actor)
-           and SX.canHear(actor, limitDist) then
-            local k = getActorInstanceKey(actor)
-            if not candidateByKey[k] then
-                candidateByKey[k] = actor
-                table.insert(candidates, actor)
-            end
-        end
-    end
-    if #candidates < 2 then return groups end
-
-    local used = {}
-    local activeGroup = nil
-
-    -- Preserve current active listeningNPCs as a distinct cluster if >= 2 members remain valid
-    if type(listeningNPCs) == "table" and #listeningNPCs >= 2 then
-        local validActive = {}
-        local seenActive = {}
-        for _, a in ipairs(listeningNPCs) do
-            if isLivingActor(a)
-               and isSameCellActor(a)
-               and (a.position - self.position):length() <= limitDist then
-                local k = getActorInstanceKey(a)
-                if not seenActive[k] then
-                    seenActive[k] = true
-                    table.insert(validActive, candidateByKey[k] or a)
-                    if #validActive >= maxGroupSize then break end
+    local interior = self.cell and not self.cell.isExterior
+    local closedDoors = SX.castClosedDoors(self.cell, self.position, limitDist)
+    local candidates, byKey = {}, {}
+    for _, actor in ipairs(nearby.actors or {}) do
+        if isLivingActor(actor) and isSameCellActor(actor) and not isActorInCombat(actor) then
+            local dist = (actor.position - self.position):length()
+            local key = getActorInstanceKey(actor)
+            if dist <= limitDist and not byKey[key] then
+                if (not interior or math.abs(actor.position.z - self.position.z) <= 160)
+                   and not SX.castDoorSeparates(self.position, actor.position, closedDoors) then
+                    local entry = {actor=actor,key=key,dist=dist}
+                    candidates[#candidates + 1] = entry
+                    byKey[key] = entry
                 end
             end
         end
-        if #validActive >= 2 then
-            activeGroup = validActive
-            for _, a in ipairs(validActive) do
-                used[getActorInstanceKey(a)] = true
-            end
+    end
+    table.sort(candidates, function(a,b)
+        if a.dist ~= b.dist then return a.dist < b.dist end
+        return a.key < b.key
+    end)
+    local ranked, seen = {}, {}
+    local function offer(group, dist)
+        if #group < 2 then return end
+        local keys = {}
+        for _, actor in ipairs(group) do keys[#keys+1] = getActorInstanceKey(actor) end
+        table.sort(keys)
+        local key = table.concat(keys, "|")
+        if not seen[key] then
+            seen[key] = true
+            ranked[#ranked+1] = {group=group,dist=dist,key=key}
         end
     end
-
-    -- Partition remaining unused candidates into disjoint mutual-LOS clusters (2..5 actors)
-    table.sort(candidates, function(a, b)
-        return (a.position - self.position):length() < (b.position - self.position):length()
-    end)
-
-    local altGroups = {}
-    for _, seed in ipairs(candidates) do
-        local seedKey = getActorInstanceKey(seed)
-        if not used[seedKey] then
-            local cluster = { seed }
-            local inCluster = { [seedKey] = true }
-            local qIdx = 1
-            while qIdx <= #cluster and #cluster < maxGroupSize do
-                local cur = cluster[qIdx]
-                qIdx = qIdx + 1
-                local neighbors = {}
-                for _, other in ipairs(candidates) do
-                    local oKey = getActorInstanceKey(other)
-                    if (not used[oKey]) and (not inCluster[oKey]) then
-                        local d = (other.position - cur.position):length()
-                        if d <= pairDist and actorHasLineOfSight(cur, other) then
-                            table.insert(neighbors, { actor = other, key = oKey, dist = d })
-                        end
+    local active, used = {}, {}
+    for _, actor in ipairs(listeningNPCs or {}) do
+        local entry = byKey[getActorInstanceKey(actor)]
+        if entry and not used[entry.key] and #active < 5 then
+            used[entry.key] = true
+            active[#active+1] = entry.actor
+        end
+    end
+    offer(active, 0)
+    for i = 1, math.min(#candidates, 20) do
+        local seed = candidates[i]
+        local neighbors = {}
+            for _, other in ipairs(candidates) do
+                if other ~= seed then
+                    local d = (other.actor.position - seed.actor.position):length()
+                    if interior or d <= pairDist then
+                        neighbors[#neighbors+1] = {actor=other.actor,dist=d,key=other.key}
                     end
                 end
-                table.sort(neighbors, function(a, b) return a.dist < b.dist end)
-                for _, nb in ipairs(neighbors) do
-                    if #cluster >= maxGroupSize then break end
-                    inCluster[nb.key] = true
-                    table.insert(cluster, nb.actor)
-                end
             end
-
-            if #cluster >= 2 then
-                local minPlayerDist = math.huge
-                for _, member in ipairs(cluster) do
-                    used[getActorInstanceKey(member)] = true
-                    local pd = (member.position - self.position):length()
-                    if pd < minPlayerDist then minPlayerDist = pd end
-                end
-                table.insert(altGroups, { actors = cluster, dist = minPlayerDist })
+            table.sort(neighbors,function(a,b)
+                if a.dist ~= b.dist then return a.dist < b.dist end
+                return a.key < b.key
+            end)
+            local group = {seed.actor}
+            for _, neighbor in ipairs(neighbors) do
+                if #group >= 5 then break end
+                group[#group+1] = neighbor.actor
             end
-        end
+        offer(group, seed.dist)
     end
-
-    table.sort(altGroups, function(a, b) return a.dist < b.dist end)
-
-    if activeGroup then
-        table.insert(groups, activeGroup)
-    end
-    for _, entry in ipairs(altGroups) do
-        if #groups >= maxGroups then break end
-        table.insert(groups, entry.actors)
-    end
-
+    table.sort(ranked,function(a,b)
+        if #a.group ~= #b.group then return #a.group > #b.group end
+        if a.dist ~= b.dist then return a.dist < b.dist end
+        return a.key < b.key
+    end)
+    local groups = {}
+    for i=1, math.min(#ranked,4) do groups[i] = ranked[i].group end
     return groups
+end
+
+collectListenGroup = function(maxRadius, minCount)
+    local best = {}
+    for _, group in ipairs(collectAllListenGroups(maxRadius)) do
+        if #group > #best then best = group end
+    end
+    if #best < (minCount or 1) then return {} end
+    return best
 end
 
 local function computeParticipantPlayerPerception(actor)
@@ -1799,16 +1786,7 @@ local function resolveSpeakerIdsToGroup(speakerIds, candidateGroups)
         return resolved
     end
 
-    -- Pass 3: loose fallback against candidateGroups stripping "#..." to match recordId
-    if hasAnyInst and #wanted >= 2 and type(candidateGroups) == "table" then
-        for _, grp in ipairs(candidateGroups) do
-            if matchCandidateGroup(grp, false) then
-                local validGrp = filterValidGroup(grp)
-                if #validGrp >= 2 then return validGrp end
-            end
-        end
-    end
-
+    -- A missing explicit instance is not interchangeable with another reference.
     return resolved
 end
 
@@ -1819,9 +1797,15 @@ local function enqueueMultiSpeakerLines(decoded, raw, fallbackActorList, already
             local line = decoded.lines[i]
             if line and line.text and line.text ~= "" then
                 local spk = line.speaker or (fallbackActorList[1] and sentSer.getNPCName(fallbackActorList[1])) or "Resident"
-                local actorRef = findNearbyActorByNameOrId(line.speaker_id) or findNearbyActorByNameOrId(spk) or fallbackActorList[1]
-                rememberActorCustomName(actorRef, spk, line.speaker_id)
-                enqueueSubtitleLine(spk, line.text, line.audio_duration, line.audio_file, actorRef, false)
+                local explicit = type(line.speaker_id)=="string" and line.speaker_id~=""
+                local actorRef = explicit and findNearbyActorByNameOrId(line.speaker_id) or nil
+                if not explicit then actorRef=findNearbyActorByNameOrId(spk) end
+                if actorRef and isSameCellActor(actorRef) then
+                    rememberActorCustomName(actorRef, spk, line.speaker_id)
+                    enqueueSubtitleLine(spk, line.text, line.audio_duration, line.audio_file, actorRef, false)
+                else
+                    print("[SENTIENT SPEAKER REJECT] Listen speaker missing or ambiguous: "..tostring(line.speaker_id or spk))
+                end
             end
         end
         return
@@ -1942,17 +1926,38 @@ local function triggerListenNearby(isAutoContinue)
         isThinking = false
         if raw then
             decoded = decoded or sentIPC.decodeJSON(raw)
+            if decoded and (decoded.error or decoded.status == "error") then
+                -- the daemon could not write this conversation: say so and let the people go back to their day
+                local why = tostring(decoded.error or decoded.reason or "the conversation failed")
+                print("[SENTIENT_LISTEN_DM] Listen failed: " .. why)
+                unstageConversationActors()
+                isListening = false
+                listeningNPCs = {}
+                listenSceneRound = 0
+                showNotice("Sentient: " .. why)
+                updateStatusIcon(nil)
+                return
+            end
             if decoded and decoded.bark == true then
                 local prevFirst = listeningNPCs[1]
                 unstageConversationActors()
                 isListening = false
                 listeningNPCs = {}
                 listenSceneRound = 0
-                local barkActor = findNearbyActorByNameOrId(decoded.speaker_id)
-                    or findNearbyActorByNameOrId(decoded.speaker)
-                    or prevFirst
+                local explicit = type(decoded.speaker_id)=="string" and decoded.speaker_id~=""
+                local barkActor = explicit and findNearbyActorByNameOrId(decoded.speaker_id) or nil
+                if not explicit then
+                    barkActor=findNearbyActorByNameOrId(decoded.speaker)
+                    if not decoded.speaker then barkActor=prevFirst end
+                end
                 local barkReply = decoded.reply or sentIPC.extractReply(raw)
-                if barkReply and barkReply ~= "" then
+                if decoded.self_interlude then
+                    local actor = findNearbyActorByNameOrId(decoded.speaker_id)
+                    if SX.enqueueBarkInterlude(decoded, decoded.speaker or decoded.display_name or "Resident", actor) then
+                        npcBarkCooldowns[getBarkActorKey(actor)] = core.getRealTime()
+                        radiantTimer, barkTimer = 0, 0
+                    end
+                elseif barkReply and barkReply ~= "" and barkActor then
                     local barkSpk = decoded.speaker or decoded.display_name or (barkActor and sentSer.getNPCName(barkActor)) or "Resident"
                     rememberActorCustomName(barkActor, barkSpk, decoded.speaker_id)
                     print(string.format("[SENTIENT_LISTEN_DM] DM chose ambient bark from '%s': %s", tostring(barkSpk), tostring(barkReply)))
@@ -2002,6 +2007,10 @@ end
 
 local function tryStartRadiantConversation()
     if SX.ambientOff then return false end  -- L switched listening off
+    if (SX.completedRadiantScenes or 0) >= 2 then
+        SX.completedRadiantScenes = 0
+        if tryTriggerAmbientBark and tryTriggerAmbientBark(true, true) then return true end
+    end
     local group = collectListenGroup(SX.HEAR_RANGE, 2, false)
     local allGroups = collectAllListenGroups(SX.HEAR_RANGE)
     if #group < 2 and allGroups[1] and #allGroups[1] >= 2 then
@@ -2022,10 +2031,9 @@ local function tryStartRadiantConversation()
         sentIPC.escapeJSON(worldId), sentIPC.escapeJSON(curCell), sentIPC.escapeJSON(curWeather), sentIPC.escapeJSON(curTime),
         serializeParticipantsJSON(group), candidateGroupsJson, sentIPC.toJSON(pDataFull), sentIPC.toJSON(nearbyData), reqId
     )
-    activeRadiantNPCs = group
+    activeRadiantNPCs = {}
     isThinking = true
     barkTimer = 0
-    stageConversationForSpeaker(group[1], 20.0)
     sendIPCRequest(payload, function(raw, _err, decoded)
         isThinking = false
         barkTimer = 0
@@ -2048,6 +2056,11 @@ local function tryStartRadiantConversation()
                     if #resolvedActors >= 2 then
                         activeGroup = resolvedActors
                     end
+                end
+                if decoded and decoded.status == "ok" and type(decoded.lines) == "table" and #decoded.lines >= 2 then
+                    activeRadiantNPCs = activeGroup
+                    stageConversationForSpeaker(activeGroup[1], 20.0)
+                    SX.completedRadiantScenes = (SX.completedRadiantScenes or 0) + 1
                 end
                 enqueueMultiSpeakerLines(decoded, raw, activeGroup, shownStreamSentences)
                 radiantTimer = 0
@@ -2114,7 +2127,40 @@ local function pickAmbientBarkCandidate(ignoreCooldown)
     return nil
 end
 
-tryTriggerAmbientBark = function(forceImmediate)
+function SX.enqueueBarkInterlude(packet, speaker, actor)
+    local replies = packet.bark_lines
+    if not actor or type(replies) ~= "table" or #replies ~= 3 then
+        print("[Sentient bark ERROR] " .. tostring(speaker) .. ": missing speaker or expected three replies.")
+        return false
+    end
+    local audioCount = 0
+    for i = 1, 3 do
+        local line = replies[i]
+        if type(line) ~= "table" or type(line.text) ~= "string" or not line.text:find("%S") then
+            print("[Sentient bark ERROR] " .. tostring(speaker) .. ": invalid reply " .. tostring(i) .. "/3.")
+            return false
+        end
+        if line.audio_file ~= nil or line.audio_duration ~= nil then
+            if type(line.audio_file) ~= "string" or line.audio_file == "" or
+                not tonumber(line.audio_duration) or tonumber(line.audio_duration) <= 0 then
+                print("[Sentient bark ERROR] " .. tostring(speaker) .. ": invalid audio for reply " .. tostring(i) .. "/3.")
+                return false
+            end
+            audioCount = audioCount + 1
+        end
+    end
+    if audioCount ~= 0 and audioCount ~= 3 then
+        print("[Sentient bark ERROR] " .. tostring(speaker) .. ": incomplete three-reply audio.")
+        return false
+    end
+    for i = 1, 3 do
+        local line = replies[i]
+        enqueueSubtitleLine(speaker, line.text, line.audio_duration, line.audio_file, actor, false, true)
+    end
+    return true
+end
+
+tryTriggerAmbientBark = function(forceImmediate, selfInterlude)
     if SX.ambientOff then return false end  -- L switched listening off
     local actor, barkMode, distP, losP, detP = pickAmbientBarkCandidate(false)
     if (not actor) and forceImmediate then
@@ -2136,7 +2182,9 @@ tryTriggerAmbientBark = function(forceImmediate)
     local entityType = (actor.type == types.Creature) and "Creature" or "NPC"
     reqCounter = reqCounter + 1
     local reqId = "bark_" .. tostring(os.time()) .. "_" .. tostring(reqCounter)
-    local forceClause = forceImmediate and ',"force_immediate":true' or ''
+    selfInterlude = selfInterlude or barkMode == "self"
+    local forceClause = (forceImmediate and ',"force_immediate":true' or '') .. (selfInterlude and ',"self_interlude":true' or '')
+    if selfInterlude then barkMode = "self" end
     local payload = string.format(
         '{"command":"ambient_bark","world_id":"%s","active_cell":"%s","weather":"%s","game_time":"%s","npc":"%s","npc_id":"%s","instance_id":"%s","entity_type":"%s","bark_mode":"%s","distance_to_player":%d,"los_to_player":%s,"detected_player":%s,"voice_enabled":%s%s,"target_data":%s,"player_data":%s,"nearby_entities":%s,"request_id":"%s"}',
         sentIPC.escapeJSON(worldId),
@@ -2177,7 +2225,16 @@ tryTriggerAmbientBark = function(forceImmediate)
             return
         end
         local reply = decoded.reply or sentIPC.extractReply(raw)
-        if reply and reply ~= "" then
+        if decoded.status == "error" then
+            print("[Sentient bark ERROR] " .. tostring(npcName) .. ": " .. tostring(decoded.reason))
+            return
+        end
+        if selfInterlude then
+            local spk = decoded.speaker or decoded.display_name or npcName
+            if not SX.enqueueBarkInterlude(decoded, spk, actor) then return end
+            npcBarkCooldowns[actorKey] = core.getRealTime()
+            radiantTimer = math.max(0, nextRadiantInterval - 5)
+        elseif reply and reply ~= "" then
             npcBarkCooldowns[actorKey] = core.getRealTime()
             local spk = decoded.speaker or decoded.display_name or npcName
             rememberActorCustomName(actor, spk, decoded.speaker_id)
@@ -3248,49 +3305,79 @@ end
 
 -- ─── Trade Hotkeys (Y / N) ───────────────────────────────────────────────────
 local function handleAcceptOrGive()
+    if SX.pendingTrade then showNotice("Waiting for inventory confirmation."); return true end
     if not SX.hasOffer() then return false end
-    local _, tooFar = SX.offerTargetInReach()
+    local npc, tooFar = SX.offerTargetInReach()
     if tooFar then return true end
-    if currentRequestedItems and #currentRequestedItems > 0 then
-        local items = currentRequestedItems
-        local itemDesc = formatItemsDesc(items)
+    if not npc or not isLivingActor(npc) or not isActorWithPlayer(npc, SX.OFFER_RANGE) then
+        showNotice("Trade target unavailable.")
         SX.clearOffer()
-        pcall(function()
-            core.sendGlobalEvent("Sentient_TakeItem", { source = self.object or self, target = activeNPC, items = items })
-        end)
-        local sName = activeNPC and sentSer.getNPCName(activeNPC) or "NPC"
-        local pName = sentSer.getPlayerData().name or "Player"
-        local curCell = (self.cell and self.cell.name) or "Unknown Cell"
-        showNotice("Handed over " .. itemDesc .. " to " .. sName .. ".")
-        pcall(function()
-            logActionEvent(pName .. " traded/handed over " .. itemDesc .. " to " .. sName .. " in " .. curCell .. ".")
-        end)
-        if activeNPC then
-            lastRequestType = "chat"
-            sendAIRequest("The player handed over " .. itemDesc .. " to you.", true)
-        end
-        return true
-    elseif currentOfferedItems and #currentOfferedItems > 0 then
-        local items = currentOfferedItems
-        local itemDesc = formatItemsDesc(items)
-        SX.clearOffer()
-        pcall(function()
-            core.sendGlobalEvent("Sentient_GiveItem", { target = self.object or self, source = activeNPC, items = items })
-        end)
-        local sName = activeNPC and sentSer.getNPCName(activeNPC) or "NPC"
-        local pName = sentSer.getPlayerData().name or "Player"
-        local curCell = (self.cell and self.cell.name) or "Unknown Cell"
-        showNotice("Accepted " .. itemDesc .. " from " .. sName .. ".")
-        pcall(function()
-            logActionEvent(pName .. " accepted " .. itemDesc .. " from " .. sName .. " in " .. curCell .. ".")
-        end)
-        if activeNPC then
-            lastRequestType = "chat"
-            sendAIRequest("The player accepted " .. itemDesc .. " from you.", true)
-        end
         return true
     end
-    return false
+    local requested = currentRequestedItems and #currentRequestedItems > 0
+    local items = requested and currentRequestedItems or currentOfferedItems
+    if not items or #items == 0 then return false end
+    local direction = requested and "player_to_npc" or "npc_to_player"
+    local player = self.object or self
+    reqCounter = reqCounter + 1
+    local nonce = "trade_" .. tostring(os.time()) .. "_" .. tostring(reqCounter)
+    SX.pendingTrade = { nonce = nonce, direction = direction, npc = npc, items = items, sentAt = os.time() }
+    SX.clearOffer()
+    local ok, err = pcall(function()
+        core.sendGlobalEvent(requested and "Sentient_TakeItem" or "Sentient_GiveItem",
+            { source = requested and player or npc, target = requested and npc or player,
+              items = items, nonce = nonce })
+    end)
+    if not ok then
+        SX.pendingTrade = nil
+        print("[SENTIENT TRADE ERROR] " .. tostring(err))
+        showNotice("Trade could not be sent.")
+    end
+    return true
+end
+
+local function handleTradeResult(data)
+    local pending = SX.pendingTrade
+    if not pending or type(data) ~= "table" or data.nonce ~= pending.nonce
+        or data.direction ~= pending.direction then return end
+    SX.pendingTrade = nil
+    local verified = {}
+    local matched = {}
+    for _, item in ipairs(type(data.items) == "table" and data.items or {}) do
+        local key = tostring(item.id or ""):lower()
+        for _, expected in ipairs(pending.items) do
+            if not matched[key] and key == tostring(expected.id or ""):lower()
+                and item.count == expected.count then
+                verified[#verified + 1] = expected
+                matched[key] = true
+            end
+        end
+    end
+    if #verified == 0 then
+        showNotice("Trade not confirmed; check your inventory.")
+        return
+    end
+    local itemDesc = formatItemsDesc(verified)
+    local npc = pending.npc
+    local sName = isLivingActor(npc) and sentSer.getNPCName(npc) or "NPC"
+    local pName = sentSer.getPlayerData().name or "Player"
+    local requested = pending.direction == "player_to_npc"
+    local phrase = requested and ("Handed over " .. itemDesc .. " to " .. sName)
+        or ("Accepted " .. itemDesc .. " from " .. sName)
+    showNotice(phrase .. ".")
+    if data.success ~= true or #verified ~= #pending.items then
+        showNotice("Remaining trade items were not confirmed; check inventory.")
+    end
+    -- Record verified item movement only, never an attempted/declined mutation.
+    pcall(function() logActionEvent(pName .. " " .. phrase:sub(1,1):lower() .. phrase:sub(2) .. ".") end)
+    if #verified == 1 and data.success == true and #verified == #pending.items
+        and isLivingActor(npc) and activeNPC == npc and not isThinking then
+        local item = verified[1]
+        local receipt = { npc = npc.recordId, direction = pending.direction, status = "moved",
+                          id = item.id, count = item.count, name = item.name or item.id }
+        lastRequestType = "chat"
+        sendAIRequest("Trade completed.", true, receipt)
+    end
 end
 
 local function handleRefuseOrDecline()
@@ -3540,7 +3627,7 @@ function SX.toggleAmbient()
     SX.ambientOff = not SX.ambientOff
     if SX.ambientOff then
         if activeNPC == nil then
-            if isThinking then SX.yieldInFlight() end
+            if isThinking and not micRecording then SX.yieldInFlight() end
             stopActiveVoiceAndSubtitles()
             unstageConversationActors()
         end
@@ -3696,6 +3783,11 @@ end
 
 -- Per-frame (via updateGameplayFeatures): keep the prompt current, withdraw on walk-away.
 function SX.tickOffer(dt, curUIMode)
+    if SX.pendingTrade and os.time() - SX.pendingTrade.sentAt > 10 then
+        SX.pendingTrade = nil
+        showNotice("Trade confirmation timed out; check your inventory before another trade.")
+        print("[SENTIENT TRADE ERROR] Native trade receipt timed out; no confirmed movement recorded.")
+    end
     SX.offerAccum = (SX.offerAccum or 0) + (dt or 0.05)
     if SX.offerAccum < 0.4 then return end
     SX.offerAccum = 0
@@ -4129,21 +4221,23 @@ local function advanceSubtitleQueue(now)
     if curMode ~= nil and curMode ~= "Dialogue" and not dialogueChat.isActive() then
         if activeSubtitleEnd > 0 then activeSubtitleEnd = activeSubtitleEnd + delta end
         if (SX.voiceHardEnd or 0) > 0 then SX.voiceHardEnd = SX.voiceHardEnd + delta end
-        if pendingVoiceCheck and pendingVoiceCheck.checkAt then
-            pendingVoiceCheck.checkAt = pendingVoiceCheck.checkAt + delta
+        if pendingVoiceCheck then
+            pendingVoiceCheck.deadline = pendingVoiceCheck.deadline + delta
         end
         return
     end
 
     if pendingVoiceCheck then
-        if now < pendingVoiceCheck.checkAt then return end
         local pvc = pendingVoiceCheck
-        pendingVoiceCheck = nil
-        if not isVoicePlaying(pvc.actor, pvc.file) and not (ambient and ambient.isSayActive and ambient.isSayActive()) then
-            currentVoiceActor = nil
-            playAmbientOrHostAudio(pvc.file)
-            activeSubtitleEnd = now + (pvc.duration or 3.0)
-            SX.voiceHardEnd = activeSubtitleEnd + 5.0
+        if isVoicePlaying(pvc.actor, pvc.file) then
+            pendingVoiceCheck = nil
+        elseif now >= pvc.deadline then
+            print("[SENTIENT PLAYBACK ERROR] Native voice did not start for " .. tostring(pvc.speaker)
+                .. ": " .. tostring(pvc.file))
+            stopActiveVoiceAndSubtitles()
+            return
+        else
+            return
         end
     end
 
@@ -4161,7 +4255,10 @@ local function advanceSubtitleQueue(now)
     end
     local item = popNextAudibleSubtitle()
     if item then
-        renderSubtitle(item.speaker, item.text, item.isPlayer)
+        if not renderSubtitle(item.speaker, item.text, item.isPlayer) then
+            stopActiveVoiceAndSubtitles()
+            return
+        end
         if (not item.isPlayer) and item.actorRef and isLivingActor(item.actorRef) then
             lastHeardActor = item.actorRef
         end
@@ -4178,7 +4275,9 @@ local function advanceSubtitleQueue(now)
             stageConversationForSpeaker(item.actorRef, dur + 4.0)
         end
         if item.audioFile and item.audioFile ~= "" then
-            playVoiceFile(item.actorRef, item.audioFile, dur)
+            if not playVoiceFile(item.actorRef, item.audioFile, item.speaker, item.isPlayer) then
+                stopActiveVoiceAndSubtitles()
+            end
         end
     end
 end
@@ -4237,6 +4336,7 @@ return {
         onActive = function()
         end,
         onLoad = function(data)
+            SX.pendingTrade = nil
             isInitialized = false
             npcBarkCooldowns = {}
             customActorNames = {}
@@ -4348,10 +4448,27 @@ return {
                                 for idx = shownStreamSentences + 1, #decoded.sentences do
                                     local s = decoded.sentences[idx]
                                     if s and s.text and s.text ~= "" then
-                                        local spk = s.speaker or decoded.display_name or streamSpeakerFallback
-                                        local spkActor = findNearbyActorByNameOrId(s.speaker_id) or findNearbyActorByNameOrId(spk) or streamTargetActor or activeNPC
-                                        rememberActorCustomName(spkActor, spk, s.speaker_id)
-                                        enqueueSubtitleLine(spk, s.text, s.audio_duration, s.audio_file, spkActor, false)
+                                        if SX.autoTalkReqId==currentReqId then
+                                            local scene=SX.autoTalkStream
+                                            if scene and not scene.failed and not SX.queueAutoTalkLine(s,idx,scene) then
+                                                showNotice("Auto Talk: a streamed speaker could not be verified.")
+                                            end
+                                        else
+                                            local spk = s.speaker or decoded.display_name or streamSpeakerFallback
+                                            local playerLine = s.speaker_id == "player"
+                                            local explicit = type(s.speaker_id)=="string" and s.speaker_id~=""
+                                            local spkActor=playerLine and self or nil
+                                            if not playerLine then
+                                                if explicit then spkActor=findNearbyActorByNameOrId(s.speaker_id)
+                                                else spkActor=findNearbyActorByNameOrId(spk) or streamTargetActor end
+                                            end
+                                            if spkActor then
+                                                if not playerLine then rememberActorCustomName(spkActor, spk, s.speaker_id) end
+                                                enqueueSubtitleLine(spk, s.text, s.audio_duration, s.audio_file, spkActor, playerLine)
+                                            else
+                                                print("[SENTIENT SPEAKER REJECT] Stream speaker missing or ambiguous: "..tostring(s.speaker_id or spk))
+                                            end
+                                        end
                                     end
                                 end
                                 shownStreamSentences = #decoded.sentences
@@ -4565,12 +4682,12 @@ return {
                 return
             end
 
-            if isKey(input.KEY.V, hk.MICROPHONE_HOTKEY) then
+            if isKey(input.KEY.F7, "f7") or isKey(input.KEY.V, hk.MICROPHONE_HOTKEY) then
                 if sendMicrophoneToggle then sendMicrophoneToggle() end
                 return
             end
 
-            if isKey(input.KEY.L, hk.HOTKEY_LISTEN) then
+            if isKey(input.KEY.F8, "f8") or isKey(input.KEY.L, hk.HOTKEY_LISTEN) then
                 SX.toggleAmbient()
                 return
             end
@@ -4592,6 +4709,7 @@ return {
         end,
     },
     eventHandlers = {
+        Sentient_TradeResult = handleTradeResult,
         UiModeChanged = function(data)
             pcall(function() dialogueChat.onUiModeChanged(data) end)
             pcall(function() inputGuard.onUiModeChanged(data) end)

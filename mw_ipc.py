@@ -13,6 +13,7 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Callable
 
 from sentient_core.settings import debug
@@ -40,6 +41,11 @@ def set_stream_sink(sink: Callable | None) -> None:
     _stream_tls.sink = sink
 
 
+def capture_stream_sink() -> Callable | None:
+    """Capture this request's synchronized transport for its ordered voice worker."""
+    return getattr(_stream_tls, "sink", None)
+
+
 def set_status_sink(sink: Callable | None) -> None:
     """Register a per-thread sink for interim status frames (e.g. "the microphone is now recording")."""
     _stream_tls.status_sink = sink
@@ -62,12 +68,16 @@ def emit_stream_sentence(
     audio_file: str | None = None,
     audio_duration: float | None = None,
     speaker_id: str | None = None,
+    bark: bool = False,
 ) -> None:
     """Forward one completed sentence to the active IPC transport, if streaming."""
     sink = getattr(_stream_tls, "sink", None)
     if sink is not None:
         try:
-            sink(index, speaker, text, audio_file, audio_duration, speaker_id)
+            if bark:
+                sink(index, speaker, text, audio_file, audio_duration, speaker_id, bark=True)
+            else:
+                sink(index, speaker, text, audio_file, audio_duration, speaker_id)
         except TypeError:
             try:
                 sink(index, speaker, text, audio_file, audio_duration)
@@ -177,6 +187,12 @@ def send_response_to_socket(conn: socket.socket, response_str: str) -> None:
     conn.sendall(header + encoded)
 
 
+def _peer_hung_up(exc: OSError) -> bool:
+    return isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)) or (
+        getattr(exc, "winerror", None) in (10053, 10054, 10058)
+    )
+
+
 def _with_done_flag(resp: str) -> str:
     if not resp:
         return resp
@@ -193,13 +209,20 @@ def _with_done_flag(resp: str) -> str:
 def handle_socket_connection(conn: socket.socket, addr: tuple, api_key: str, model_name: str) -> None:
     try:
         conn.settimeout(5.0)
-        payload = read_payload_from_socket(conn)
+        try:
+            payload = read_payload_from_socket(conn)
+        except OSError as exc:
+            if not _peer_hung_up(exc):
+                raise
+            return
         if payload and _request_handler:
             payload = _correlate_player_speech(payload)
             _record_canonical(payload, "mwse")
             is_fire_and_forget = False
+            command = "unknown"
             try:
-                is_fire_and_forget = json.loads(payload).get("command") in (
+                command = json.loads(payload).get("command") or "unknown"
+                is_fire_and_forget = command in (
                     "fork", "record_event", "record_dialogue", "sync_environment",
                     "load_game", "quickload", "save_game", "save_checkpoint", "quicksave",
                     "cancel_microphone_listen", "play_host_audio", "character_sheet", "player_pose",
@@ -207,6 +230,22 @@ def handle_socket_connection(conn: socket.socket, addr: tuple, api_key: str, mod
             except Exception:
                 pass
             send_lock = threading.Lock()
+            client_closed = False
+            sent_frames = 0
+            def write_frame(frame: str) -> None:
+                nonlocal client_closed, sent_frames
+                with send_lock:
+                    if client_closed:
+                        return
+                    try:
+                        send_response_to_socket(conn, frame)
+                        sent_frames += 1
+                    except OSError as exc:
+                        if not _peer_hung_up(exc):
+                            raise
+                        client_closed = True
+                        debug(f"[MW IPC] Game closed {command!r} connection after {sent_frames} frames")
+
             if not is_fire_and_forget:
                 def _mwse_sink(
                     index: int,
@@ -215,6 +254,7 @@ def handle_socket_connection(conn: socket.socket, addr: tuple, api_key: str, mod
                     audio_file: str | None,
                     audio_duration: float | None,
                     speaker_id: str | None = None,
+                    bark: bool = False,
                 ) -> None:
                     frame: dict = {
                         "done": False,
@@ -223,19 +263,19 @@ def handle_socket_connection(conn: socket.socket, addr: tuple, api_key: str, mod
                     }
                     if speaker_id:
                         frame["sentence"]["speaker_id"] = speaker_id
+                    if bark:
+                        frame["sentence"]["bark"] = True
                     if audio_file:
                         frame["sentence"]["audio_file"] = audio_file
                     if audio_duration and audio_duration > 0:
                         frame["sentence"]["audio_duration"] = audio_duration
-                    with send_lock:
-                        send_response_to_socket(conn, json.dumps(frame))
+                    write_frame(json.dumps(frame))
                 set_stream_sink(_mwse_sink)
 
                 def _mwse_status(fields: dict) -> None:
                     frame = {key: value for key, value in fields.items() if key != "done"}
                     frame["done"] = False
-                    with send_lock:
-                        send_response_to_socket(conn, json.dumps(frame))
+                    write_frame(json.dumps(frame))
                 set_status_sink(_mwse_status)
             try:
                 response_json = _request_handler(api_key, model_name, payload)
@@ -243,11 +283,8 @@ def handle_socket_connection(conn: socket.socket, addr: tuple, api_key: str, mod
                 set_stream_sink(None)
                 set_status_sink(None)
             if not is_fire_and_forget:
-                with send_lock:
-                    send_response_to_socket(conn, _with_done_flag(response_json))
+                write_frame(_with_done_flag(response_json))
     except socket.timeout:
-        pass
-    except ConnectionResetError:
         pass
     except Exception as exc:
         print(f"[MW IPC ERROR] socket connection from {addr}: {exc}")
@@ -367,6 +404,24 @@ def _atomic_write(path: str, content: str, silent: bool = False) -> None:
 
 # ── OpenMW log-watcher path ───────────────────────────────────────────────────
 
+_openmw_config_dir: Path | None = None
+_openmw_data_local: Path | None = None
+
+def bind_runtime_grounding(selection) -> None:
+    """Use the same attested OpenMW configuration/VFS for its real IPC."""
+    global _openmw_config_dir, _openmw_data_local
+    _openmw_config_dir = _openmw_data_local = None
+    os.environ.pop("SENTIENT_MORROWIND_OPENMW_DATA_LOCAL", None)
+    if getattr(selection,"runtime",None)!="openmw":
+        return
+    manifest=selection.openmw_manifest
+    if manifest is None or not manifest.files.folders:
+        raise ValueError("OpenMW IPC requires the selected OpenMW manifest")
+    _openmw_config_dir=manifest.config_paths[1].parent
+    _openmw_data_local=manifest.files.folders[0]
+    os.environ["SENTIENT_MORROWIND_OPENMW_DATA_LOCAL"]=str(_openmw_data_local)
+
+
 def get_windows_documents_folder() -> str | None:
     if sys.platform != "win32":
         return None
@@ -417,7 +472,9 @@ def read_dialogue_rect(settings_path: str) -> dict:
 
 
 def find_openmw_settings() -> str | None:
-    """The newest OpenMW settings.cfg among the standard user config folders."""
+    """Selected OpenMW settings, falling back only on legacy unattested launch."""
+    if _openmw_config_dir is not None:
+        return str(_openmw_config_dir / "settings.cfg")
     win_docs = get_windows_documents_folder()
     candidates = []
     if win_docs:
@@ -435,6 +492,8 @@ def find_openmw_settings() -> str | None:
 
 def update_chat_layout(settings_path: str | None = None, out_path: str = CHAT_LAYOUT_FILE) -> dict | None:
     """Refresh chat_layout.json from settings.cfg; returns the rectangle, or None if unavailable."""
+    if _openmw_data_local is not None and out_path == CHAT_LAYOUT_FILE:
+        out_path = str(_openmw_data_local / "scripts" / "sentient_morrowind" / "chat_layout.json")
     settings_path = settings_path or find_openmw_settings()
     if not settings_path or not os.path.isfile(settings_path):
         return None
@@ -458,23 +517,11 @@ def update_chat_layout(settings_path: str | None = None, out_path: str = CHAT_LA
     return rect
 
 
-def openmw_runtime_path(filename: str, default: str) -> str:
-    response = os.environ.get("SENTIENT_OPENMW_RESPONSE", "").strip()
-    if response and os.path.isabs(response):
-        if os.path.basename(response).casefold() == "ai_response.json":
-            return os.path.join(os.path.dirname(response), filename)
-    return default
-
-
-def _openmw_log_candidates() -> list[str]:
-    explicit = os.environ.get("OPENMW_LOG", "").strip()
-    if explicit:
-        return [os.path.abspath(os.path.expanduser(explicit.strip('"')))]
+def find_openmw_log() -> str:
+    if _openmw_config_dir is not None:
+        return str(_openmw_config_dir / "openmw.log")
     win_docs = get_windows_documents_folder()
     candidates = []
-    profile = os.environ.get("SENTIENT_OPENMW_PROFILE", "").strip()
-    if profile and os.path.isabs(profile):
-        candidates.append(os.path.join(profile, "openmw.log"))
     if win_docs:
         candidates.append(os.path.join(win_docs, "My Games", "OpenMW", "openmw.log"))
     candidates += [
@@ -486,20 +533,15 @@ def _openmw_log_candidates() -> list[str]:
         os.path.join(os.getcwd(), "OpenMW 0.52.0 RC1", "openmw.log"),
         os.path.join(os.getcwd(), "openmw.log"),
     ]
-    return list(dict.fromkeys(os.path.abspath(p) for p in candidates))
-
-
-def _log_snapshot(path: str) -> tuple[int, int, int]:
-    try:
-        info = os.stat(path)
-        return info.st_ino, info.st_size, info.st_mtime_ns
-    except OSError:
-        return 0, 0, 0
-
-
-def find_openmw_log() -> str:
-    candidates = _openmw_log_candidates()
-    return max(candidates, key=lambda path: _log_snapshot(path)[2])
+    existing = list(dict.fromkeys(os.path.normpath(p) for p in candidates if os.path.exists(p)))
+    if existing:
+        existing.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        active = existing[0]
+        print(f"[MW IPC] OpenMW log detected: {active} ({os.path.getsize(active)/1024:.1f} KB)")
+        return active
+    fallback = os.path.join(win_docs, "My Games", "OpenMW", "openmw.log") if win_docs else "openmw.log"
+    print("[MW IPC] No openmw.log found yet — will attach when OpenMW boots.")
+    return fallback
 
 
 _openmw_async_executor = ThreadPoolExecutor(max_workers=6)
@@ -573,19 +615,18 @@ def _run_openmw_payload_sync(
 ) -> None:
 
     log_dir = os.path.dirname(log_path) if log_path else None
-    default_response = os.path.join("Data Files", "scripts", "sentient_morrowind", "ai_response.json")
-    visible_response = openmw_runtime_path("ai_response.json", default_response)
-    targets = [
-        visible_response,
-        os.path.join("Data Files", "MWSE", "config", "ai_response.json"),
-        "ai_response.json",
-    ]
-    if log_dir and os.path.exists(log_dir):
-        t = os.path.join(log_dir, "ai_response.json")
-        if t not in targets:
-            targets.insert(0, t)
-    if visible_response != default_response:
-        targets = [visible_response]  # Write the winning virtual file, not a lower-priority copy.
+    if _openmw_data_local is not None:
+        targets = [str(_openmw_data_local / "scripts" / "sentient_morrowind" / "ai_response.json")]
+    else:
+        targets = [
+            os.path.join("Data Files", "scripts", "sentient_morrowind", "ai_response.json"),
+            os.path.join("Data Files", "MWSE", "config", "ai_response.json"),
+            "ai_response.json",
+        ]
+        if log_dir and os.path.exists(log_dir):
+            t = os.path.join(log_dir, "ai_response.json")
+            if t not in targets:
+                targets.insert(0, t)
 
     streamed_sentences: list[dict] = []
 
@@ -596,12 +637,15 @@ def _run_openmw_payload_sync(
         audio_file: str | None,
         audio_duration: float | None,
         speaker_id: str | None = None,
+        bark: bool = False,
     ) -> None:
         if not _is_active_openmw_req(r_id):
             return
         item: dict = {"index": index, "speaker": speaker, "text": text}
         if speaker_id:
             item["speaker_id"] = speaker_id
+        if bark:
+            item["bark"] = True
         if audio_file:
             item["audio_file"] = audio_file
         if audio_duration and audio_duration > 0:
@@ -666,30 +710,18 @@ def _run_openmw_payload_sync(
 def openmw_log_watcher_thread(api_key: str, model_name: str) -> None:
     log_path = find_openmw_log()
     print(f"[MW IPC] OpenMW log watcher active: {log_path}")
-    # Track offsets per path. An idle old log must not prevent attaching to the
-    # profile log that starts growing, and switching must not replay old requests.
-    offsets = {p: _log_snapshot(p)[:2] for p in _openmw_log_candidates()}
-    last_inode, last_size = offsets.get(log_path, (0, 0))
-    check_at = 0.0
+    last_size = os.path.getsize(log_path) if os.path.exists(log_path) else 0
     chunk_buffers: dict = {}
 
     while not _should_shutdown[0]:
         try:
-            now = time.monotonic()
-            if now >= check_at:
-                check_at = now + 1
-                chosen = find_openmw_log()
-                if chosen != log_path:
-                    offsets[log_path] = last_inode, last_size
-                    log_path = chosen
-                    last_inode, last_size = offsets.get(log_path, (0, 0))
-                    chunk_buffers.clear()
-                    print(f"[MW IPC] OpenMW log watcher switched to: {log_path}")
+            if not os.path.exists(log_path):
+                log_path = find_openmw_log()
+                last_size = os.path.getsize(log_path) if os.path.exists(log_path) else 0
             if os.path.exists(log_path):
-                inode, curr, _mtime = _log_snapshot(log_path)
-                if curr < last_size or inode != last_inode:
+                curr = os.path.getsize(log_path)
+                if curr < last_size:
                     last_size = 0
-                last_inode = inode
                 if curr > last_size:
                     with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
                         f.seek(last_size)

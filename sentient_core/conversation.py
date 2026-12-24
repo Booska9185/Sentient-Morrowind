@@ -14,7 +14,6 @@ see sentient_core.dialogue_context.
 """
 from __future__ import annotations
 
-import difflib
 import hashlib
 import json
 import re
@@ -151,113 +150,82 @@ class ConversationSessions:
             return len(keys)
 
 
-_SPEAKER_LINE_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:\[([^\]]+)\]|([A-Za-z][A-Za-z0-9' _().-]{0,64}))\s*:\s*(.+)$")
+_SPEAKER_LINE_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:\[([^\]]+)\]|([^:\[\]\n]{1,100}))\s*:\s*(.+)$")
 
 
 def parse_multi_speaker_lines(
     reply: str,
     participants: Sequence[Mapping[str, Any]],
+    *,
+    unlabelled_speaker_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Split an NPC-to-NPC conversation reply into named speaker lines.
+    """Only a uniquely identified participant can speak; never guess by order or spelling."""
+    roster = [p for p in participants if isinstance(p, Mapping) and str(p.get("id") or "").strip()]
+    if not roster:
+        return []
 
-    Each entry carries ``speaker`` (the NPC's real name, never ``"OVERHEARD"``)
-    and ``text``, plus optional ``speaker_id``, ``race``, and ``gender`` from
-    ``participants`` for 3D voice synthesis and lip-sync.
-    """
-    roster: List[Mapping[str, Any]] = [p for p in participants if isinstance(p, Mapping)]
-    default_part = roster[0] if roster else {}
-    default_name = str(default_part.get("name") or default_part.get("id") or "Resident").strip() or "Resident"
+    def norm(value: Any) -> str:
+        return " ".join(str(value or "").strip().casefold().split())
 
-    def _base_name(label: str) -> str:
-        return " ".join(re.sub(r"\s*\([^)]*\)\s*", " ", str(label or "")).strip().lower().split())
+    def base(value: Any) -> str:
+        return norm(re.sub(r"\s*\([^)]*\)\s*", " ", str(value or "")))
 
-    def _match_participant(raw_label: str) -> Optional[Mapping[str, Any]]:
-        clean = " ".join(str(raw_label or "").strip().lower().split())
-        if not clean:
+    def match(label: str) -> Optional[Mapping[str, Any]]:
+        key = norm(label)
+        if not key:
             return None
-        clean_base = _base_name(clean)
-        for p in roster:
-            pname = " ".join(str(p.get("name") or "").strip().lower().split())
-            pid = str(p.get("id") or "").strip().lower()
-            if clean == pname or (pid and clean == pid):
-                return p
-        for p in roster:
-            pname = " ".join(str(p.get("name") or "").strip().lower().split())
-            pbase = _base_name(pname)
-            if pname and (clean in pname or pname in clean):
-                return p
-            if clean_base and pbase and (clean_base == pbase or clean_base in pbase or pbase in clean_base):
-                return p
-        # Fuzzy match minor LLM spelling slips (e.g. "Vodius Nuccius" -> "Vodunius Nuccius")
-        best_p: Optional[Mapping[str, Any]] = None
-        best_ratio = 0.0
-        for p in roster:
-            pname = " ".join(str(p.get("name") or "").strip().lower().split())
-            pbase = _base_name(pname)
-            ratio = max(
-                difflib.SequenceMatcher(None, clean, pname).ratio() if pname else 0.0,
-                difflib.SequenceMatcher(None, clean_base, pbase).ratio() if (clean_base and pbase) else 0.0,
-            )
-            if ratio > best_ratio:
-                best_ratio = ratio
-                best_p = p
-        if best_p is not None and best_ratio >= 0.72:
-            return best_p
+        # IDs, exact full labels and class-stripped names are separate precedence tiers.
+        for hits in (
+            [p for p in roster if norm(p.get("id")) == key],
+            [p for p in roster if norm(p.get("name")) == key],
+            [p for p in roster if base(p.get("name")) == key],
+        ):
+            if hits:
+                return hits[0] if len(hits) == 1 else None
         return None
 
-    def _strip_dup_prefix(text_val: str, speaker_label: str) -> str:
-        out = str(text_val or "").strip()
-        if not out:
-            return ""
-        for cand in (speaker_label, _base_name(speaker_label)):
-            if not cand:
-                continue
-            esc = re.escape(cand.strip())
-            out = re.sub(rf"^(?:\s*\[?{esc}\]?\s*:\s*)+", "", out, flags=re.IGNORECASE).strip()
-        return out.strip('"').strip()
+    plain_actor = roster[0] if len(roster) == 1 else None
+    if unlabelled_speaker_id:
+        hits = [p for p in roster if norm(p.get("id")) == norm(unlabelled_speaker_id)]
+        plain_actor = hits[0] if len(hits) == 1 else None
+
+    dialogue = str(reply or "")
+    labels = {str(p.get(field) or "").strip() for p in roster for field in ("name", "id")}
+    labels.update(base(p.get("name")) for p in roster)
+    labels.discard("")
+    if labels:
+        choices = "|".join(re.escape(n) for n in sorted(labels, key=lambda n: (-len(n), n)))
+        boundary = r"""([.!?]["'”)\]]*)[ \t]+(?=\[?(?:%s)\]?[ \t]*:)""" % choices
+        dialogue = re.sub(boundary, r"\1\n", dialogue, flags=re.IGNORECASE)
 
     parsed: List[Dict[str, Any]] = []
-    last_speaker: Dict[str, Any] = {
-        "speaker": default_name,
-        "speaker_id": str(default_part.get("id") or ""),
-        "race": str(default_part.get("race") or ""),
-        "gender": str(default_part.get("gender") or ""),
-    }
-
-    for raw_line in str(reply or "").splitlines():
+    for raw_line in dialogue.splitlines():
         line = raw_line.strip()
         if not line:
             continue
-        match = _SPEAKER_LINE_RE.match(line)
-        if match:
-            raw_name = (match.group(1) or match.group(2) or "").strip()
-            spoken = match.group(3).strip().strip('"')
-            matched = _match_participant(raw_name)
-            if matched is not None or match.group(1) is not None or len(raw_name.split()) <= 4:
-                if matched is not None:
-                    speaker_name = str(matched.get("name") or matched.get("id") or raw_name).strip()
-                    speaker_id = str(matched.get("id") or "")
-                    race = str(matched.get("race") or "")
-                    gender = str(matched.get("gender") or "")
-                else:
-                    speaker_name = raw_name or default_name
-                    speaker_id = ""
-                    race = ""
-                    gender = ""
-                last_speaker = {
-                    "speaker": speaker_name,
-                    "speaker_id": speaker_id,
-                    "race": race,
-                    "gender": gender,
-                }
-                spoken = _strip_dup_prefix(spoken, speaker_name)
-                if spoken:
-                    parsed.append({**last_speaker, "text": spoken})
+        labelled = _SPEAKER_LINE_RE.match(line)
+        if labelled:
+            label = (labelled.group(1) or labelled.group(2) or "").strip()
+            actor = match(label)
+            if actor is None:
+                print("[AI CORE LISTEN ERROR] Unknown or ambiguous speaker label rejected.")
                 continue
-
-        cleaned_plain = _strip_dup_prefix(line.lstrip("-* ").strip().strip('"'), last_speaker["speaker"])
-        if cleaned_plain:
-            parsed.append({**last_speaker, "text": cleaned_plain})
-
+            spoken = labelled.group(3).strip().strip('"')
+        else:
+            actor = plain_actor
+            if actor is None:
+                print("[AI CORE LISTEN ERROR] Unlabelled group dialogue rejected.")
+                continue
+            spoken = line.lstrip("-* ").strip().strip('"')
+        name = str(actor.get("name") or actor["id"]).strip()
+        for candidate in (name, base(name), str(actor["id"])):
+            if candidate:
+                spoken = re.sub(rf"^(?:\s*\[?{re.escape(candidate)}\]?\s*:\s*)+", "", spoken,
+                                flags=re.IGNORECASE).strip()
+        if spoken:
+            parsed.append({"speaker": name, "speaker_id": str(actor["id"]),
+                           "race": str(actor.get("race") or ""),
+                           "gender": str(actor.get("gender") or ""),
+                           "text": spoken})
     return parsed
 

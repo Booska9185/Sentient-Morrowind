@@ -74,6 +74,21 @@ def _npc_mind_turn(speaker, observation, turn):
     return ["### What you know that bears on this (use only what fits; you may be unsure)"] + facts if facts else []
 # --- end npc-engine ---
 
+# --- world-engine: Sentient World Engine hook (stamped by "Sentient World Engine/stamp_world.py") ---
+
+def _world_mind(speaker, observation):
+    """World Engine: what is on this NPC's mind in the living world (stamped by stamp_world.py)."""
+    from sentient_core import world_adapter as _world
+    if speaker.is_creature or not speaker.name:
+        return []
+    target = observation.get("target") if isinstance(observation.get("target"), dict) else {}
+    try:
+        return _world.mind_block_active({**target, "name": speaker.name, "id": speaker.npc_id})
+    except Exception as exc:
+        _world.we.log_error(f"'on your mind' for {speaker.name}", exc)
+        return []
+# --- end world-engine ---
+
 CORE = "core"
 
 # Per-section limits, in characters or entries, so one long record can't crowd out the rest.
@@ -106,6 +121,12 @@ CREATURE_OPENING = (
     "You play one creature in The Elder Scrolls III: Morrowind, reacting aloud to the player. "
     "These rules apply to everything you do and say. Who you are and where you are follow them."
 )
+EPISTEMIC_BOUNDARY = (
+    "Your actor-specific memories, current observations, and attributed records are the evidence for your speech. "
+    "Hearing a claim is not proof it happened. Never assume another actor's private memories, the player's journal, "
+    "unwitnessed acts, private belongings, or hidden knowledge. Admit uncertainty instead."
+)
+
 DIALOGUE_GUIDANCE = (
     "Respond to the player's latest words or what just happened. Let your work, loyalties, and temperament shape "
     "your phrasing. When a specific route, item, or quest detail goes beyond what you know, admit uncertainty "
@@ -196,9 +217,10 @@ GROUP_WORDS: Dict[str, "re.Pattern[str]"] = {
         r"here you go|accept\w*|declin\w*|refus\w*"
     ),
     "romance": _words(
-        r"love[sdr]?|lovely|loving|kiss\w*|marr\w*|wedding|beautiful|pretty|handsome|cute|gorgeous|darling|"
+        r"love[sdr]?|lovely|loving|lover\w*|kiss\w*|marr\w*|wedding|beautiful|pretty|handsome|cute|gorgeous|darling|"
         r"sweetheart|romanc\w*|romantic\w*|flirt\w*|desire\w*|attract\w*|embrac\w*|hug\w*|wife|husband|"
-        r"courtship|court me|seduc\w*"
+        r"courtship|court me|seduc\w*|sexy|sex|hot|bed|bedroom|sleep with|night together|company|lonely|"
+        r"single|taken|touch\w*|lust\w*|passion\w*|intima\w*|affair\w*|charm\w*|babe"
     ),
     "travel": _words(
         r"travel\w*|journey\w*|roads?|routes?|strider\w*|silt|boats?|ships?|gondol\w*|caravan\w*|"
@@ -619,9 +641,10 @@ def situation_groups(
         groups.add("greeting")
     remembered = " ".join([str(memory.get("long_term_summary") or ""), *map(str, memory.get("intermediate_chunks") or [])])
     disposition = _int(target.get("disposition"))
-    if GROUP_WORDS["romance"].search(remembered) or (
-        _key(target.get("gender")) == "female" and history and (disposition is None or disposition >= 50)
-    ):
+    is_child = "child" in " ".join([_key(target.get("race")), _key(target.get("class")), _key((speaker.canon or {}).get("race"))])
+    if is_child:
+        groups.discard("romance")
+    elif GROUP_WORDS["romance"].search(remembered) or (disposition is None or disposition >= 40):
         groups.add("romance")
     return groups
 
@@ -670,7 +693,17 @@ def _card(speaker: Speaker, target: Mapping[str, Any], configs: Mapping[str, Any
             lines.append(f"- Pronunciation & Dialects: {speech}")
 
     canon = speaker.canon or {}
-    if canon:
+    if canon.get("source_kind") == "tes3_dossier":
+        lines.append("## Exact winning game records (not a live inventory, ownership claim, current activity or personal memory)")
+        if canon.get("home_details"):
+            lines.append(f"- {canon['home_details']}")
+        if canon.get("recorded_place"):
+            lines.append(f"- Recorded placement: {canon['recorded_place']}. Do not infer ownership, residence, or current presence from this alone.")
+        if canon.get("services"):
+            lines.append(f"- Base service flags: {canon['services']}. Not proof of current stock, price, willingness or a completed service.")
+        if canon.get("canon_facts"):
+            lines.append(f"- Actor-specific unconditional authored public dialogue (source evidence only): {canon['canon_facts']}")
+    elif canon:
         lines.append("CANONICAL RESIDENCE & LORE (GROUND TRUTH - YOU MUST OBEY THIS):")
         if canon.get("home_details"):
             lines.append(f"- {canon['home_details']}")
@@ -749,25 +782,17 @@ def _scene(observation: Mapping[str, Any]) -> List[str]:
         lines.append("- Time & weather: " + ", ".join(tw_bits) + ".")
 
     player = observation.get("player") or {}
-    name = str(player.get("name") or "").strip()
-    identity = _identity(player)
-    if name or identity:
-        line = "- The player: " + ", ".join(part for part in (name, identity) if part) + "."
+    identity = _identity({k: player.get(k) for k in ("race", "gender")})
+    if identity:
+        line = "- The person addressing you: " + identity + "."
         gear = [str(item.get("name") or item.get("id")) for item in _items(player.get("equipment"))][: LIMITS["gear"]]
         if gear:
             line += " Wearing: " + ", ".join(gear) + "."
         if player.get("is_sneaking") is True:
             line += " Currently sneaking."
         lines.append(line)
-    factions = _faction_names(player.get("factions"), with_rank=True)
-    if factions:
-        lines.append("- The player belongs to: " + ", ".join(factions) + ".")
-    bounty = _int(player.get("bounty"))
-    if bounty:
-        lines.append(f"- The player has a bounty of {bounty} septims.")
-    reputation = _int(player.get("reputation"))
-    if reputation is not None:
-        lines.append(f"- Player renown: {_renown(reputation)}")
+    # Player name, profession, faction rank, bounty and reputation are game-state
+    # metadata, not automatically known to this actor; actor memory may supply them.
 
     if observation.get("nearby_entities"):
         people = _people(observation)
@@ -782,7 +807,7 @@ def _scene(observation: Mapping[str, Any]) -> List[str]:
             lines.append("- Within earshot: " + ", ".join(described) + ".")
         else:
             lines.append("- Nobody else is within earshot.")
-        dead = [person["name"] for person in people if person["dead"]][: LIMITS["dead"]]
+        dead = [person["name"] for person in people if person["dead"] and person["earshot"]][: LIMITS["dead"]]
         if dead:
             lines.append("- Dead bodies here: " + ", ".join(dead) + ".")
     return lines
@@ -816,21 +841,42 @@ def _recent_events(action_log: Mapping[str, Any], speaker_name: str) -> List[str
     return [entry for entry in _unique(entries) if not own_conversation(entry)][-LIMITS["events"]:]
 
 
-def _happenings(action_log: Mapping[str, Any], quest_log: Mapping[str, Any], speaker_name: str) -> List[str]:
-    lines: List[str] = []
-    events = _recent_events(action_log, speaker_name)
-    if events:
-        lines.append("### Recent events here (background, mention only if it fits)")
-        lines += [f"- {_clip(event, LIMITS['event_chars'])}" for event in events]
-    deeds = str(action_log.get("long_term_summary") or "").strip()
-    if deeds:
-        lines += ["### What people say the player has done (rumors, background)", _clip(deeds, LIMITS["deeds_chars"])]
-    journal = [str(chunk).strip() for chunk in quest_log.get("intermediate_chunks") or []]
-    journal += [entry[8:].strip() for entry in quest_log.get("short_term") or [] if isinstance(entry, str) and entry.startswith("Journal:")]
-    journal = _unique(journal)[-LIMITS["journal"]:]
-    if journal:
-        lines.append("### The player's quest journal (background only; do not steer the talk to it)")
-        lines += [f"- {_clip(entry, LIMITS['journal_chars'])}" for entry in journal]
+def _npc_action_evidence(action_log: Mapping[str, Any]) -> Dict[str, Any]:
+    """Legacy action logs have neither per-event witnesses nor source provenance.
+    Actor-specific world knowledge and memory are injected independently; no text
+    similarity, current proximity, or name match can authorize these global logs.
+    """
+    return {}
+
+
+def actor_turn_evidence(speaker, observation, turn):
+    """Actor-scoped retrieval for the first as well as later dialogue turns."""
+    return _npc_mind_turn(speaker, observation, turn)
+
+
+def retrieve_turn_knowledge(world_id, prompt, narrator_mem, npc_mem, npc_id, *,
+                            retrieve, recall, search_db, search_custom):
+    """Scope retrieval before any text is considered for the provider payload."""
+    lines = []
+    if npc_id == "Narrator":
+        for label, entries in (
+            ("Relevant Global Knowledge", retrieve(prompt, narrator_mem.get("permanent_entries", []))),
+            ("Game Database Factsheet (ESM/ESP Records Referenced)", search_db(world_id, prompt)),
+            ("Custom Lore & Mod Information", search_custom(world_id, prompt)),
+        ):
+            if entries:
+                lines.extend([f"### {label}", *(f"- {entry}" for entry in entries), ""])
+        return lines
+    recent = [str(m.get("text") or "") for m in (npc_mem.get("short_term") or [])[-4:]
+              if isinstance(m, Mapping)]
+    heard = recall(world_id, npc_id, text=prompt, exclude=recent)
+    if heard:
+        lines.extend(["### Things you remember hearing (word for word; these are claims, not proof)",
+                      *(f"- {entry}" for entry in heard), ""])
+    if npc_mem.get("permanent_entries"):
+        remembered = retrieve(prompt, npc_mem["permanent_entries"])
+        if remembered:
+            lines.extend(["### Deep Memory of This Relationship", *(f"- {entry}" for entry in remembered), ""])
     return lines
 
 
@@ -845,10 +891,10 @@ def _facts(observation: Mapping[str, Any], action_log: Mapping[str, Any], speake
         "player_items": _item_counts(player.get("inventory")),
         "npc_items": _item_counts(target.get("inventory")),
         "disposition": _int(target.get("disposition")),
-        "bounty": _int(player.get("bounty")),
+        "bounty": None,  # engine-only numeric stat; actor knowledge is separate
         "earshot": sorted(person["name"] for person in people if person["earshot"] and not person["dead"]),
-        "dead": sorted(person["name"] for person in people if person["dead"]),
-        "events": _recent_events(action_log, speaker_name),
+        "dead": sorted(person["name"] for person in people if person["dead"] and person["earshot"]),
+        "events": _recent_events(_npc_action_evidence(action_log), speaker_name),
     }
 
 
@@ -914,22 +960,24 @@ def start_context(
         out = [
             CREATURE_OPENING,
             DIALOGUE_GUIDANCE,
+            EPISTEMIC_BOUNDARY,
             "",
             "## How you behave",
             *_creature_rules(configs),
             "- VOCAL EMOTION & DELIVERY: Speak aloud with vivid, felt emotion—snarling pride, sly amusement, ancient weariness, eerie dread, or sharp impatience—never flat monotone. Put all feeling directly into spoken rhythm, natural contractions, brief interjections ('Hah!', 'Listen...', 'Enough!'), and expressive punctuation ('!', '?', '...', commas) so the voice rises and pauses naturally.",
-            "- SUBTITLE LENGTH: Keep spoken sentences brief (under 15 words per sentence) so subtitles read cleanly.",
+            "- Speak naturally. Brief greetings can stay brief. For a substantive question, give a coherent answer with a few clear sentences when you have real information; do not pad it for the sake of length.",
             "- ENGINE ACTION TAGS (OPTIONAL): Only when your spoken reply explicitly changes your attitude, agrees to follow/wait, flees, attacks, gives an item/gold you carry, or requests an item/gold the player carries, append one trailing tag at the very end: [DISP:+5], [DISP:-10], [AI:FOLLOW], [AI:STOP_FOLLOW], [AI:FLEE], [AI:COMBAT], [GIVE_ITEM: item_id, count], or [REQUEST_ITEM: item_id, count].",
         ]
     else:
         out = [
             OPENING,
             DIALOGUE_GUIDANCE,
+            EPISTEMIC_BOUNDARY,
             "",
             "## How you speak",
             *library.get(CORE, []),
             "- VOCAL EMOTION & DELIVERY: Let genuine emotion color your voice—warmth, amusement, irritation, awe, dread, pride, or urgency matching your mood and disposition. Since stage directions are forbidden, put all feeling directly into spoken phrasing, natural contractions, brief human reactions ('Hah!', 'Wait,', 'Oh,', 'By the Three...', 'Tch,'), and expressive punctuation ('!', '?', '...', commas) so your voice rises, hesitates, and hits emphasis aloud instead of sounding flat.",
-            "- SUBTITLE LENGTH: Keep spoken sentences brief (under 15 words per sentence) so subtitles read cleanly.",
+            "- Speak naturally. Brief greetings can stay brief. For a substantive question, give a coherent answer with a few clear sentences when you have real information; do not pad it for the sake of length.",
             "- ENGINE ACTION TAGS (OPTIONAL): Only when your spoken reply explicitly changes your attitude, agrees to follow/wait, flees, attacks, reports a crime, writes a note/letter/writ for the player, teaches a spell, inducts/promotes them in your faction, assigns a local task, or marks a task complete, append one trailing tag at the very end: [DISP:+5], [DISP:-10], [AI:FOLLOW], [AI:STOP_FOLLOW], [AI:FLEE], [AI:COMBAT], [CRIME:25], [NOTE: Title | Written text], [SPELL: spell name], [FACTION_JOIN: faction name], [FACTION_PROMOTE: faction name], [QUEST: Task Title | Objective], or [QUEST_COMPLETE: Task Title].",
             "- SERVICE TAGS (OPTIONAL, only what your station allows): [HEAL] when you, a healer or priest, actually tend the player's wounds; [PARDON] when you, a guard, accept their fine and drop the charges against them (ask for the gold first with [REQUEST_ITEM: gold_001, amount]); [TRAIN: skill name] when you, a trainer in that skill, teach them one lesson after they paid. Only induct or promote into a faction you belong to. The game checks every tag; one you cannot honestly perform simply does nothing.",
         ]
@@ -944,14 +992,15 @@ def start_context(
     remembered = _memory_lines(memory)
     if remembered:
         out += ["", "## What you remember"] + remembered
-    out += ["", "## Where you are"] + _scene(observation) + _happenings(action_log, quest_log, speaker.name)
+    out += ["", "## Where you are"] + _scene(observation)
     situation = _rule_blocks(library, groups)
     if trade:
         situation += _inventory_blocks(observation)
     if situation:
         out += ["", "## Also for this conversation"] + situation
     return DialogueContext(
-        system_prompt="\n".join(_npc_mind_shape(out, speaker, observation, memory, action_log)).strip(),  # npc-engine
+        system_prompt="\n".join(_npc_mind_shape(out, speaker, observation, memory, _npc_action_evidence(action_log))
+                                + _world_mind(speaker, observation)).strip(),  # npc-engine + world-engine
         groups=groups, facts=_facts(observation, action_log, speaker.name)
     )
 
@@ -974,7 +1023,7 @@ def continue_context(
         lines += _inventory_blocks(observation)
     facts = _facts(observation, action_log, speaker.name)
     lines += _changes(context.facts, facts, items="trade" in context.groups)
-    lines += _npc_mind_turn(speaker, observation, turn)  # npc-engine: facts for what was just asked
+    lines += actor_turn_evidence(speaker, observation, turn)  # actor-specific facts for what was just asked
     context.groups |= groups
     context.facts = facts
     return lines
@@ -1169,11 +1218,22 @@ def build_listen_scene_prompt(
     participant_relationships: str | None = None,
 ) -> str:
     """Lean, prefix-friendly Third Era Vvardenfell prompt for overheard and radiant NPC scenes."""
+    # Untyped records/quest logs cannot establish shared audience knowledge. Actual
+    # place observations and per-actor evidence are supplied through scoped context.
+    action_log, quest_log, db_ref_entries, custom_lore_entries = {}, {}, [], []
     names = [str(name).strip() for name in (npc_names or ()) if str(name).strip()][: LISTEN_LIMITS["participants"]]
     solo = len(names) == 1
 
     # Static prefix first so local llama-server KV cache stays hot across listen turns.
     out: List[str] = list(LISTEN_SOLO_RULES if solo else LISTEN_MULTI_RULES)
+    out.append(EPISTEMIC_BOUNDARY)
+    out.append(
+        "- PLACE & ROLE: The talk must fit where they are (the Location) and who they are (the role after each "
+        "name). A guard on watch talks about the gate, the town, the watch and trouble nearby; a merchant about "
+        "stock and customers. Mention only places, people and factions named in this prompt. Never move the scene "
+        "elsewhere, never name distant regions, and never invent shipments, marches, deals or plots. Anyone not "
+        "listed as a speaker, including whoever the player is looking at, is not the subject unless recent events involve them. Do NOT default to money, prices or debts; vary the subject. Speak TO each other: say 'you', never talk about the person you are addressing in the third person, and use first names only. Overheard NPCs do not know the player is listening: never name or mention the player."
+    )
 
     out += ["", "## Privacy & Perception"]
     stealth_clean = str(stealth_context or "").strip()
@@ -1216,30 +1276,7 @@ def build_listen_scene_prompt(
     if mod_dirs:
         out += ["", "## Mod Guidelines", *mod_dirs]
 
-    recent_actions = _extract_recent_actions(
-        action_log,
-        limit_count=LISTEN_LIMITS["events"],
-        limit_chars=LISTEN_LIMITS["event_chars"],
-    )
-    deeds = (
-        _clip(action_log.get("long_term_summary"), LISTEN_LIMITS["deeds_chars"])
-        if isinstance(action_log, Mapping) and str(action_log.get("long_term_summary") or "").strip()
-        else ""
-    )
-    if recent_actions or deeds:
-        out += ["", "## Recent Events"]
-        out.extend(f"- {act}" for act in recent_actions)
-        if deeds:
-            out.append(f"- Local chronicle: {deeds}")
-
-    journal_lines = _extract_journal_lines(
-        quest_log,
-        limit_count=LISTEN_LIMITS["journal"],
-        limit_chars=LISTEN_LIMITS["journal_chars"],
-    )
-    if journal_lines:
-        out += ["", "## Quest Context"]
-        out.extend(f"- {entry}" for entry in journal_lines)
+    # Global action and quest logs are not per-participant witnessed evidence.
 
     db_refs = [
         _clip(entry, LISTEN_LIMITS["lore_chars"])

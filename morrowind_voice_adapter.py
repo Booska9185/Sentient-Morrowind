@@ -26,7 +26,11 @@ from morrowind_voice_core import (
 )
 from sentient_core.http_local import urlopen_local
 
-_ROOT = Path(__file__).resolve().parent
+_ROOT = Path(os.environ.get("SENTIENT_GAME_ROOT") or Path(__file__).resolve().parent)
+_vad_lib = _ROOT / "voice_core" / "_webrtc"
+if _vad_lib.is_dir() and str(_vad_lib) not in sys.path:
+    sys.path.append(str(_vad_lib))
+_capture_context = threading.local()
 VOICE_CONFIG: dict[str, object] = {
     "enabled": True,
     "mic_enabled": True,
@@ -156,6 +160,52 @@ def _normalize_wav_to_pcm16(data: bytes) -> bytes:
         return data
 
 
+def _level_dialogue_wav(data: bytes) -> bytes:
+    """Bring soft Morrowind speech forward without boosting pauses or clipping peaks."""
+    import io
+    import math
+
+    parsed = _parse_wav_header(data)
+    if parsed is None:
+        return data
+    fmt, offset, length = parsed
+    if fmt["tag"] != _WAVE_FORMAT_PCM or fmt["bits"] != 16 or length < 2:
+        return data
+    samples = array("h")
+    samples.frombytes(data[offset:offset + length - length % 2])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    block = max(1, fmt["rate"] * fmt["channels"] // 50)
+    levels = [math.sqrt(sum(v * v for v in samples[i:i+block]) / block)
+              for i in range(0, len(samples) - block + 1, block)]
+    if not levels or max(levels) < 96:
+        return data
+    # Use the stronger speech blocks, not whole-line silence, to set one gain per line.
+    voiced = sorted(level for level in levels if level >= max(96, max(levels)*0.12))
+    typical = voiced[int(0.72 * (len(voiced) - 1))]
+    gain = min(2.0, max(0.75, 5300.0 / typical))
+    if 0.94 <= gain <= 1.06 and max(abs(v) for v in samples) <= 31400:
+        return data
+    # A gentle peak knee keeps audio safely below full scale when boosting soft lines.
+    knee, ceiling = 26200.0, 30600.0
+    def leveled(v):
+        a = abs(v) * gain
+        if a > knee:
+            over = a - knee
+            a = knee + (ceiling - knee) * over / (over + ceiling - knee)
+        return int(round(a if v >= 0 else -a))
+    out = array("h", (leveled(v) for v in samples))
+    if sys.byteorder != "little":
+        out.byteswap()
+    result = io.BytesIO()
+    with wave.open(result, "wb") as dest:
+        dest.setnchannels(fmt["channels"])
+        dest.setsampwidth(2)
+        dest.setframerate(fmt["rate"])
+        dest.writeframes(out.tobytes())
+    return result.getvalue()
+
+
 def ensure_voice_slots() -> Path:
     """Pre-seed fixed VFS voice slot filenames before OpenMW boots so VFS indexes them at startup."""
     output_dir = _ROOT / "Data Files" / "Sound" / "sentient_voice" / "generated"
@@ -244,7 +294,10 @@ _RACE_MAP = {
     "orc": "orc",
     "orsimer": "orc",
     "redguard": "redguard",
+    "a": "argonian", "b": "breton", "d": "dunmer", "h": "altmer", "i": "imperial",
+    "k": "khajiit", "n": "nord", "o": "orc", "r": "redguard", "w": "bosmer",
 }
+_RACE_KEYS = {re.sub(r"[^a-z0-9]", "", name): race for name, race in _RACE_MAP.items()}
 
 _UNIQUE_SPEAKERS = {
     "azura": "mw_azura",
@@ -489,6 +542,14 @@ def _custom_voice_for(low_name: str, low_race: str, gender: str) -> Optional[str
         personal = f"mw_npc_{_voice_file_key(low_name)}"
         if personal in speakers:
             return personal
+        # Stock reference builders also used literal punctuation in actor names.
+        legacy = "mw_npc_" + "".join(low_name.split())
+        if legacy in speakers:
+            return legacy
+        aliases = [name for name in speakers if name.startswith("mw_npc_") and "__" not in name
+                   and _voice_file_key(name[len("mw_npc_"):]) == _voice_file_key(low_name)]
+        if len(aliases) == 1:
+            return aliases[0]
     race_key = _voice_file_key(low_race)
     if race_key:
         g_code = "f" if str(gender or "").strip().lower().startswith("f") else "m"
@@ -557,17 +618,19 @@ def resolve_morrowind_speaker(
             return "mw_orc_m"
         return "mw_argonian_m"
 
-    race_clean = _RACE_MAP.get(low_race)
+    race_clean = _RACE_MAP.get(low_race) or _RACE_KEYS.get(_voice_file_key(low_race))
     if not race_clean:
         # Modded humanoid race families (Tamriel Rebuilt / Project Tamriel / custom race mods)
         if any(tok in low_race for tok in ("khajiit", "ohmes", "suthay", "cathay", "dagi", "pahmar", "senche", "alfiq")):
             race_clean = "khajiit"
         elif any(tok in low_race for tok in ("argonian", "saxhleel", "tsaesci", "lizard")):
             race_clean = "argonian"
-        elif any(tok in low_race for tok in ("maormer", "ayleid", "falmer", "altmer", "high elf", "elf")):
-            race_clean = "altmer"
         elif any(tok in low_race for tok in ("chimer", "dwemer", "dunmer", "dark elf")):
             race_clean = "dunmer"
+        elif any(tok in low_race for tok in ("bosmer", "wood elf")):
+            race_clean = "bosmer"
+        elif any(tok in low_race for tok in ("maormer", "ayleid", "falmer", "altmer", "high elf", "elf")):
+            race_clean = "altmer"
         elif any(tok in low_race for tok in ("colovian", "nibenese", "imperial")):
             race_clean = "imperial"
         elif any(tok in low_race for tok in ("reach", "breton")):
@@ -578,8 +641,6 @@ def resolve_morrowind_speaker(
             race_clean = "orc"
         elif any(tok in low_race for tok in ("redguard", "yokudan")):
             race_clean = "redguard"
-        elif any(tok in low_race for tok in ("bosmer", "wood elf")):
-            race_clean = "bosmer"
         else:
             race_clean = "dunmer"
     g_code = "f" if str(gender or "").strip().lower().startswith("f") else "m"
@@ -676,7 +737,7 @@ def voice_loading_seconds_left() -> int | None:
     return None
 
 
-def _post_xtts(text: str, speaker_wav: str, req_id: str) -> str:
+def _xtts_audio(text: str, speaker_wav: str, req_id: str) -> bytes:
     global _xtts_down_until
     if _config is None:
         raise VoiceConfigurationError("voice is not initialized")
@@ -739,6 +800,39 @@ def _post_xtts(text: str, speaker_wav: str, req_id: str) -> str:
         _xtts_down_until = _time.monotonic() + (5.0 if still_loading or timed_out else _XTTS_DOWN_BACKOFF_SECONDS)
         raise VoiceServiceUnavailableError(f"XTTS clone server failed: {last_exc}") from last_exc
     _xtts_down_until = 0.0
+    return _normalize_wav_to_pcm16(data)
+
+
+def _post_xtts(text: str, speaker_wav: str, req_id: str) -> str:
+    # The clone server renders 220-character chunks serially before replying.
+    # Give each chunk its own request, keeping one WAV and one lip track per turn.
+    if len(text) <= 220:
+        data = _xtts_audio(text, speaker_wav, req_id)
+    else:
+        import io
+        output = io.BytesIO()
+        remaining = text
+        audio_format = None
+        with wave.open(output, "wb") as dest:
+            while remaining:
+                cut = len(remaining)
+                if cut > 220:
+                    window = remaining[:221]
+                    ends = [m.start() for m in re.finditer(r"""(?<=[.!?…])\s""", window)]
+                    cut = ends[-1] if ends else window.rfind(" ")
+                    if cut <= 0:
+                        cut = 220
+                part, remaining = remaining[:cut].strip(), remaining[cut:].lstrip()
+                chunk = _xtts_audio(part, speaker_wav, req_id)
+                with wave.open(io.BytesIO(chunk), "rb") as src:
+                    fmt = src.getparams()[:3]
+                    if audio_format is None:
+                        audio_format = fmt
+                        dest.setparams(src.getparams())
+                    elif audio_format != fmt:
+                        raise VoiceServiceUnavailableError("XTTS changed audio format during a turn")
+                    dest.writeframesraw(src.readframes(src.getnframes()))
+        data = output.getvalue()
 
     global _voice_slot_index
     output_dir = ensure_voice_slots()
@@ -746,7 +840,7 @@ def _post_xtts(text: str, speaker_wav: str, req_id: str) -> str:
         slot_num = _voice_slot_index % _VOICE_SLOT_COUNT
         _voice_slot_index += 1
     target = output_dir / f"voice_slot_{slot_num:02d}.wav"
-    target.write_bytes(_normalize_wav_to_pcm16(data))
+    target.write_bytes(_level_dialogue_wav(data))
     _write_mwse_lip_twin(target)  # written after the WAV, so a fresh twin is never older than it
     # The game sound APIs consume VFS paths relative to Data Files, not host paths.
     return f"Sound/sentient_voice/generated/{target.name}"
@@ -835,7 +929,37 @@ def _encode_multipart(file_name: str, audio_bytes: bytes, fields: dict[str, str]
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
-def transcribe_audio(audio_path: str) -> str:
+def whisper_endpoint() -> str:
+    return _config.whisper.service_url if _config is not None else ""
+
+
+def _accepted_hands_free_transcript(parsed):
+    """Only promote acoustic evidence to player dialogue; never blacklist the words themselves."""
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("segments"), list):
+        raise VoiceServiceUnavailableError("Whisper response lacks speech-confidence segments")
+    accepted = []
+    for segment in parsed["segments"]:
+        if not isinstance(segment, dict) or not str(segment.get("text") or "").strip():
+            continue
+        text = str(segment["text"]).strip()
+        try:
+            likelihood = float(segment["avg_logprob"])
+            silence = float(segment["no_speech_prob"])
+            duration = float(segment["end"]) - float(segment["start"])
+        except (KeyError, ValueError, TypeError):
+            raise VoiceServiceUnavailableError("Whisper response lacks usable speech confidence")
+        short = len(re.findall(r"\w+", text)) <= 3
+        verified = (duration >= .22 and 0 <= silence < (.38 if short else .55)
+                    and 0 >= likelihood >= (-.65 if short else -1.0))
+        if not verified:
+            print(f"[WHISPER INPUT] Rejected unverified hands-free audio "
+                  f"(logprob={likelihood:.3f}, silence={silence:.3f}, duration={duration:.2f}s).")
+            return ""  # don't route a confidently spoken fragment of an uncertain player sentence
+        accepted.append(text)
+    return " ".join(accepted)
+
+
+def transcribe_audio(audio_path: str, *, recover=None, hands_free=False) -> str:
     """Transcribe one finished toggle-to-talk recording via whisper-server HTTP."""
     if _config is None:
         raise VoiceConfigurationError("voice is not initialized")
@@ -846,11 +970,16 @@ def transcribe_audio(audio_path: str) -> str:
     if not source.is_file():
         raise VoiceServiceUnavailableError(f"toggle-to-talk recording is unavailable: {source}")
 
-    body, content_type = _encode_multipart(
-        source.name,
-        source.read_bytes(),
-        {"language": _config.whisper.language, "response_format": "json"},
-    )
+    fields = {"language": _config.whisper.language, "response_format": "json"}
+    if hands_free:
+        fields.update(response_format="verbose_json", temperature_inc="0", token_timestamps="false")
+    classified = getattr(_capture_context, "classified", None) == source
+    _capture_context.classified = None
+    if classified:
+        # Whisper's second VAD can discard the entire WebRTC-approved utterance.
+        # Leave server defaults intact for push-to-talk and RMS-only capture.
+        fields["vad"] = "false"
+    body, content_type = _encode_multipart(source.name, source.read_bytes(), fields)
     url = _config.whisper.service_url.rstrip("/") + "/inference"
     request = urllib.request.Request(
         url,
@@ -858,26 +987,38 @@ def transcribe_audio(audio_path: str) -> str:
         headers={"Content-Type": content_type},
         method="POST",
     )
-    try:
-        with urlopen_local(request, timeout=_config.whisper.timeout_seconds) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace").strip() if exc.fp else str(exc)
-        raise VoiceServiceUnavailableError(f"whisper-server HTTP {exc.code}: {detail[-300:]}") from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise VoiceServiceUnavailableError(f"whisper-server unavailable at {url}: {exc}") from exc
+    for attempt in range(2 if recover is not None else 1):
+        try:
+            with urlopen_local(request, timeout=_config.whisper.timeout_seconds) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+            break
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace").strip() if exc.fp else str(exc)
+            raise VoiceServiceUnavailableError(f"whisper-server HTTP {exc.code}: {detail[-300:]}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            cause = getattr(exc, "reason", exc)
+            connection_lost = isinstance(cause, (ConnectionError,)) or getattr(cause, "winerror", None) in (10054, 10061)
+            if not attempt and connection_lost and recover is not None:
+                print(f"[WHISPER SERVICE ERROR] Lost connection: {exc}")
+                if recover():
+                    continue  # Same recorded audio, VAD settings, endpoint and model.
+            raise VoiceServiceUnavailableError(f"whisper-server unavailable at {url}: {exc}") from exc
 
     text_raw = raw
+    parsed = None
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
+            if "text" not in parsed:
+                raise VoiceServiceUnavailableError("Whisper response lacks the text field")
             text_raw = str(parsed.get("text") or "")
     except ValueError:
         pass
 
-    transcript = normalize_transcript(text_raw)
+    transcript = normalize_transcript(_accepted_hands_free_transcript(parsed) if hands_free else text_raw)
     if not transcript:
-        raise VoiceServiceUnavailableError("whisper-server returned an empty transcript")
+        gate = "local WebRTC" if classified else "server default"
+        raise VoiceServiceUnavailableError(f"whisper-server returned an empty transcript (VAD={gate}, file={source.name})")
     return transcript
 
 
@@ -1047,6 +1188,14 @@ def listen_for_speech_auto_vad(
         ]
 
     sample_rate = 16000
+    # RMS measures loudness alone. Classify the PCM before reporting an interruption.
+    _capture_context.classified = None
+    try:
+        import webrtcvad
+        detector = webrtcvad.Vad(2)
+    except (ImportError, OSError):
+        detector = None
+    frame_bytes = sample_rate // 50 * 2  # 20 ms, signed mono PCM16
     chunk_ms = 100  # 0.10s per buffer
     chunk_samples = (sample_rate * chunk_ms) // 1000
     chunk_bytes = chunk_samples * 2
@@ -1119,6 +1268,12 @@ def listen_for_speech_auto_vad(
                 samples = struct.unpack(f"<{n_short}h", raw_pcm[: n_short * 2])
                 rms = (sum(s * s for s in samples) / max(1, n_short)) ** 0.5
                 total_chunks += 1
+                voiced = True
+                if detector is not None:
+                    votes = sum(detector.is_speech(raw_pcm[j:j + frame_bytes], sample_rate)
+                                for j in range(0, len(raw_pcm) - frame_bytes + 1, frame_bytes))
+                    voiced = votes >= 3
+
 
                 if not speech_started:
                     pre_roll.append(raw_pcm)
@@ -1126,7 +1281,7 @@ def listen_for_speech_auto_vad(
                         noise_samples.append(int(rms))
                         noise_floor = max(80.0, sum(noise_samples) / len(noise_samples))
                     threshold = max(340.0, min(1400.0, noise_floor * 2.6 + 140.0))
-                    if rms >= threshold:
+                    if voiced and rms >= threshold:
                         speech_trigger_count += 1
                         if speech_trigger_count >= 2:  # 0.20s of voice above threshold
                             speech_started = True
@@ -1137,13 +1292,13 @@ def listen_for_speech_auto_vad(
                         speech_trigger_count = 0
                         if rms < noise_floor * 1.5:
                             noise_floor = 0.88 * noise_floor + 0.12 * max(70.0, rms)
-                    if total_chunks >= max_wait_chunks:
+                    if not speech_started and total_chunks >= max_wait_chunks:
                         break
                 else:
                     recorded_chunks.append(raw_pcm)
                     speech_chunks += 1
                     end_threshold = max(250.0, min(1000.0, noise_floor * 1.9 + 90.0))
-                    if rms < end_threshold:
+                    if not voiced or rms < end_threshold:
                         silence_chunks += 1
                         if silence_chunks >= silence_chunks_needed:
                             break
@@ -1160,6 +1315,8 @@ def listen_for_speech_auto_vad(
             except Exception:
                 pass
 
+        if _cancel_listen_event.is_set():
+            return None
         if not speech_started or len(recorded_chunks) < 4:
             return None
 
@@ -1172,6 +1329,8 @@ def listen_for_speech_auto_vad(
             wf.setsampwidth(2)
             wf.setframerate(sample_rate)
             wf.writeframes(b"".join(recorded_chunks))
+        if detector is not None:
+            _capture_context.classified = target.resolve()
         return str(target)
 
 

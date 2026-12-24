@@ -62,6 +62,7 @@ NAMED_HOTKEYS = {"ENTER"}
 
 EDITABLE_SETTING_KEYS = (
     "API_PROVIDER",
+    "OPENROUTER_MODEL",
     "LOCAL_LLM_URL",
     "LOCAL_LLM_MODEL",
     "PRIMARY_MODEL",
@@ -90,6 +91,7 @@ EDITABLE_SETTING_KEYS = (
 SETTING_META: dict[str, dict[str, Any]] = {
     "API_PROVIDER": {"label": "AI provider", "kind": "choice", "options": ["local", "gemini", "openrouter"],
                      "help": "local = your own model server. gemini / openrouter = cloud (needs an API key in .env)."},
+    "OPENROUTER_MODEL": {"label": "OpenRouter model", "kind": "text"},
     "LOCAL_LLM_URL": {"label": "Local model address", "kind": "text"},
     "LOCAL_LLM_MODEL": {"label": "Local model name", "kind": "text"},
     "PRIMARY_MODEL": {"label": "Cloud model", "kind": "text"},
@@ -577,8 +579,9 @@ class ControlPanelBackend:
         for hk, default_val in DEFAULT_HOTKEYS.items():
             values.setdefault(hk, default_val)
         values.setdefault("API_PROVIDER", "local")
+        values.setdefault("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free")
         values.setdefault("LOCAL_LLM_URL", "http://127.0.0.1:1234/v1")
-        values.setdefault("LOCAL_LLM_MODEL", "google/gemma-4-12b-qat")
+        values.setdefault("LOCAL_LLM_MODEL", "google/gemma-4-e2b")
         values.setdefault("MIC_ENABLED", "true")
         values.setdefault("VOICE_OUTPUT_ENABLED", "false")
         values.setdefault("AMBIENT_BARKS_ENABLED", "true")
@@ -741,8 +744,10 @@ class ControlPanelBackend:
             "supervisor": sup_data,
             "provider": settings.get("API_PROVIDER", "local"),
             "model": (
-                settings.get("LOCAL_LLM_MODEL", "google/gemma-4-12b-qat")
+                settings.get("LOCAL_LLM_MODEL", "google/gemma-4-e2b")
                 if settings.get("API_PROVIDER", "local") == "local"
+                else settings.get("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free")
+                if settings.get("API_PROVIDER") == "openrouter"
                 else settings.get("PRIMARY_MODEL", "gemini-2.5-flash")
             ),
             "llm_ready": llm_state == "ready" if probe_services else True,
@@ -753,6 +758,7 @@ class ControlPanelBackend:
             "voice_ready": voice_state == "ready" if probe_services else voice_enabled,
             "voice_service_state": voice_state,
             "active_world_id": active_world,
+            "snapshot_at": self._snapshot_at(env_json) if player_summary else None,
             "active_cell": active_cell,
             "weather": weather,
             "game_time": game_time,
@@ -1509,6 +1515,13 @@ class ControlPanelBackend:
         except Exception:
             return None
 
+    @staticmethod
+    def _snapshot_at(path: Path) -> str | None:
+        try:
+            return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
+        except OSError:
+            return None
+
     def get_character(self, world_id: str = "") -> dict[str, Any]:
         """The player's full character sheet (both engines write character_sheet.json)."""
         wid = _safe_id(world_id or self.active_world_id())
@@ -1534,7 +1547,7 @@ class ControlPanelBackend:
             if isinstance(player.get(key), Mapping):
                 sheet[key] = player[key]
         for key in ("name", "race", "gender"):
-            if sheet.get(key) in (None, "") and player.get(key) not in (None, ""):
+            if player.get(key) not in (None, ""):
                 sheet[key] = player[key]
         for key in ("level", "bounty", "reputation"):
             if player.get(key) not in (None, ""):
@@ -1563,8 +1576,8 @@ class ControlPanelBackend:
         cls_info = sheet.get("class") if isinstance(sheet.get("class"), Mapping) else {}
         major_keys = {_skill_key(x) for x in (cls_info.get("major") or [])}
         minor_keys = {_skill_key(x) for x in (cls_info.get("minor") or [])}
-        if not sheet.get("attributes") and isinstance(player.get("attributes"), Mapping):
-            sheet["attributes"] = [{"id": k.lower(), "name": k, "current": v, "base": v}
+        if isinstance(player.get("attributes"), Mapping):
+            sheet["attributes"] = [{"id": k.lower(), "name": k, "current": v}
                                    for k, v in player["attributes"].items()]
         if not sheet.get("skills") and isinstance(player.get("skills"), Mapping):
             built_skills: list[dict[str, Any]] = []
@@ -1632,7 +1645,10 @@ class ControlPanelBackend:
             except Exception:
                 pass
         sheet["faction_history"] = history
-        sheet["inventory"] = player.get("inventory") or []
+        inventory = player.get("inventory")
+        sheet["inventory"] = [dict(i) for i in inventory if isinstance(i, Mapping)] if isinstance(inventory, list) else []
+        sheet["inventory_reported"] = isinstance(inventory, list)
+        sheet["snapshot_at"] = self._snapshot_at(wdir / "environment.json") if player else None
         sheet["equipment"] = player.get("equipped_gear") or player.get("equipment") or []
         sheet["cell"] = (env or {}).get("active_cell") if isinstance(env, Mapping) else None
         sheet["region"] = (env or {}).get("region") or player.get("region") if isinstance(env, Mapping) else None
@@ -1708,6 +1724,7 @@ class ControlPanelBackend:
         failed = {"failed", "abandoned", "retired"}
         return {
             "world_id": wid,
+            "snapshot_at": self._snapshot_at(self.worlds_dir / wid / "environment.json"),
             "journal_active": [q for q in journal if not q.get("finished")],
             "journal_done": [q for q in journal if q.get("finished")],
             "organic_active": [q for q in organic if q["status"].lower() not in done | failed],
@@ -2783,7 +2800,9 @@ class WebControlPanelServer:
                     elif path.startswith("/asset/"):
                         asset_key = unquote(path[len("/asset/"):]).strip("/")
                         if asset_key.lower().startswith("raw/textures/"):
-                            png = backend.game_icon(asset_key[len("raw/"):])
+                            palette = backend.live_map._land_palette()
+                            read_texture = palette.textures.read if palette else None
+                            png = backend._assets().png(asset_key, read_texture=read_texture)
                         else:
                             png = panel_art.png(asset_key)
                         if png is None:

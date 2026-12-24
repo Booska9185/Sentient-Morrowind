@@ -72,117 +72,100 @@ local function isProtectedQuestItem(recId)
     return false
 end
 
+-- A transfer is never an item-creation or destruction command. Validate the entire
+-- proposal before mutation and acknowledge only native count deltas.
+local completedTransfers = {}
+
+local function transferInventory(data, direction)
+    data = type(data) == "table" and data or {}
+    local player = world.players and world.players[1]
+    local nonce = data.nonce
+    if not player or type(nonce) ~= "string" or nonce == "" or #nonce > 128 then
+        print("[SENTIENT GLOBAL ERROR] Trade missing valid player or transaction nonce")
+        return
+    end
+    if completedTransfers[nonce] then
+        print("[SENTIENT GLOBAL ERROR] Duplicate trade transaction rejected")
+        return
+    end
+    completedTransfers[nonce] = true
+    local receipts = {}
+    local ok, err = pcall(function()
+        local source, target = data.source, data.target
+        if not source or not target or source == target or not source:isValid() or not target:isValid()
+            or types.Actor.isDead(source) or types.Actor.isDead(target) then
+            error("missing, stale, dead or identical actor")
+        end
+        if (direction == "npc_to_player" and target ~= player)
+            or (direction == "player_to_npc" and source ~= player) then error("invalid direction") end
+        if not source.cell or not source.cell:isInSameSpace(target)
+            or (source.position - target.position):length() > 300 then error("actor not within trade range") end
+        local sourceInv, targetInv = types.Actor.inventory(source), types.Actor.inventory(target)
+        if not sourceInv or not targetInv then error("inventory unavailable") end
+        if type(data.items) ~= "table" or #data.items == 0 or #data.items > 32 then error("invalid item list") end
+        local seen = {}
+        local prepared = {}
+        for _, it in ipairs(data.items) do
+            if type(it) ~= "table" or type(it.id) ~= "string" then error("invalid item") end
+            local id = it.id:lower():match("^%s*(.-)%s*$")
+            local n = it.count
+            if id == "" or isProtectedQuestItem(id) or seen[id] then error("protected, duplicate or empty item") end
+            if type(n) ~= "number" or n ~= math.floor(n) or n < 1 or n > 100000 then error("invalid quantity") end
+            seen[id] = true
+            if sourceInv:countOf(id) < n then error("insufficient stock: " .. id) end
+            table.insert(prepared, { id = id, count = n, name = it.name or id })
+        end
+        for _, item in ipairs(prepared) do
+            local beforeSource = sourceInv:countOf(item.id)
+            local beforeTarget = targetInv:countOf(item.id)
+            local remaining = item.count
+            -- Snapshot native stack references, then transfer exact units from each.
+            local stacks = sourceInv:findAll(item.id)
+            for _, stack in ipairs(stacks) do
+                if remaining == 0 then break end
+                local amount = math.min(remaining, stack.count)
+                if amount > 0 then
+                    local moving = amount < stack.count and stack:split(amount) or stack
+                    moving:moveInto(targetInv)
+                    remaining = remaining - amount
+                end
+            end
+            if remaining ~= 0 or beforeSource - sourceInv:countOf(item.id) ~= item.count
+                or targetInv:countOf(item.id) - beforeTarget ~= item.count then
+                error("inventory delta not confirmed: " .. item.id)
+            end
+            table.insert(receipts, item)
+        end
+    end)
+    if not ok then print("[SENTIENT GLOBAL ERROR] Trade not fully confirmed: " .. tostring(err)) end
+    player:sendEvent("Sentient_TradeResult", {
+        nonce = nonce, direction = direction, items = receipts,
+        success = ok, reason = ok and "" or tostring(err),
+    })
+end
+
 return {
+    engineHandlers = {
+        onLoad = function() completedTransfers = {} end,
+    },
     eventHandlers = {
         Sentient_GiveItem = function(data)
-            local target = data.target or (world.players and world.players[1])
-            local items  = data.items
-            if not target or not items then
-                print("[SENTIENT_GLOBAL ERROR] Sentient_GiveItem: missing target or items")
-                return
-            end
-            local targetInv = nil
-            pcall(function() targetInv = types.Actor.inventory(target) end)
-            if not targetInv then
-                print("[SENTIENT_GLOBAL ERROR] Sentient_GiveItem: could not resolve target inventory")
-                return
-            end
-
-            for _, it in ipairs(items) do
-                local recId = (it.id or ""):lower()
-                local count = tonumber(it.count) or 1
-                if isProtectedQuestItem(recId) then
-                    print(string.format("[SENTIENT_GLOBAL SECURITY] Blocked attempt to give/spawn protected quest item/artifact '%s'", recId))
-                else
-                    local ok, err = pcall(function()
-                        -- The item comes out of the giver's own pockets when they carry enough of it.
-                        local fromInv = nil
-                        if data.source then pcall(function() fromInv = types.Actor.inventory(data.source) end) end
-                        local have = fromInv and fromInv:find(recId) or nil
-                        if have and have.count >= count then
-                            local moving = (have.count > count) and have:split(count) or have
-                            moving:moveInto(targetInv)
-                            print(string.format("[SENTIENT_GLOBAL] Sentient_GiveItem: moved '%s' (x%d) from the giver", recId, count))
-                            return
-                        end
-                        local obj = world.createObject(recId, count)
-                        obj:moveInto(targetInv)
-                        print(string.format("[SENTIENT_GLOBAL] Sentient_GiveItem: successfully spawned & gave '%s' (x%d)", recId, count))
-                    end)
-                    if not ok then
-                        print(string.format("[SENTIENT_GLOBAL ERROR] Sentient_GiveItem failed for '%s': %s", tostring(recId), tostring(err)))
-                    end
-                end
-            end
+            transferInventory(data, "npc_to_player")
         end,
-
         Sentient_TakeItem = function(data)
-            local source = data.source or (world.players and world.players[1])
-            local target = data.target
-            local items  = data.items
-            if not source or not items then
-                print("[SENTIENT_GLOBAL ERROR] Sentient_TakeItem: missing source or items")
-                return
-            end
-            local sourceInv = nil
-            pcall(function() sourceInv = types.Actor.inventory(source) end)
-            if not sourceInv then
-                print("[SENTIENT_GLOBAL ERROR] Sentient_TakeItem: could not resolve source inventory")
-                return
-            end
-            local targetInv = nil
-            if target then
-                pcall(function() targetInv = types.Actor.inventory(target) end)
-            end
-
-            for _, it in ipairs(items) do
-                local recId = (it.id or ""):lower()
-                local count = tonumber(it.count) or 1
-                if isProtectedQuestItem(recId) then
-                    print(string.format("[SENTIENT_GLOBAL SECURITY] Blocked attempt to take protected quest item/document '%s' from player!", recId))
-                else
-                    local ok, err = pcall(function()
-                        local found = sourceInv:find(recId)
-                        if not found then
-                            print(string.format("[SENTIENT_GLOBAL WARNING] Sentient_TakeItem: item '%s' not found in source inventory", recId))
-                            return
-                        end
-
-                        local currentCount = found.count or 1
-                        if currentCount <= count then
-                            if targetInv then
-                                found:moveInto(targetInv)
-                            else
-                                found:remove()
-                            end
-                            print(string.format("[SENTIENT_GLOBAL] Sentient_TakeItem: moved full stack (%d) of '%s'", currentCount, recId))
-                        else
-                            local splitItem = found:split(count)
-                            if targetInv then
-                                splitItem:moveInto(targetInv)
-                            else
-                                splitItem:remove()
-                            end
-                            print(string.format("[SENTIENT_GLOBAL] Sentient_TakeItem: split & moved %d of '%s'", count, recId))
-                        end
-                    end)
-                    if not ok then
-                        print(string.format("[SENTIENT_GLOBAL ERROR] Sentient_TakeItem failed for '%s': %s", tostring(recId), tostring(err)))
-                    end
-                end
-            end
+            transferInventory(data, "player_to_npc")
         end,
 
         Sentient_SayVoice = function(data)
             local target = data and data.target
-            local file   = data and data.file
-            if target and file and file ~= "" then
-                if core and core.sound and core.sound.say then
-                    pcall(function()
-                        core.sound.say(file, target)
-                        print(string.format("[SENTIENT_GLOBAL] core.sound.say invoked for '%s' with '%s'", tostring(target.recordId or target), tostring(file)))
-                    end)
-                end
+            local file = data and data.file
+            if not target or not file or file == "" then
+                print("[SENTIENT PLAYBACK ERROR] 3D voice event missing target or file.")
+                return
+            end
+            local ok, err = pcall(function() core.sound.say(file, target) end)
+            if not ok then
+                print("[SENTIENT PLAYBACK ERROR] 3D voice " .. tostring(file) .. ": " .. tostring(err))
             end
         end,
 
@@ -201,6 +184,46 @@ return {
             local player      = data.player or (world.players and world.players[1])
             local duration    = tonumber(data.duration) or 4.5
             local isEavesdrop = data.isEavesdrop == true
+            if player then
+                for _, other in ipairs(world.activeActors) do
+                    if other ~= player and other.cell == player.cell
+                        and (other.position - player.position):length() < 3000 then
+                        local ok, err = pcall(function()
+                            other:sendEvent("Sentient_ChatterMute", { seconds = duration + 2 })
+                        end)
+                        if not ok then
+                            print("[SENTIENT_GLOBAL CHATTER] could not mute '" .. tostring(other.recordId) .. "': " .. tostring(err))
+                        end
+                    end
+                end
+            end
+            -- Overheard / radiant scenes: partners standing apart walk over to the first participant
+            -- (AI Travel), then hold and talk; they walk back to their posts when the scene unstages.
+            if isEavesdrop then
+                local anchor = nil
+                for _, a in ipairs(data.participants) do
+                    if a and a ~= player then anchor = a break end
+                end
+                if anchor then
+                    local idx = 0
+                    for _, actor in ipairs(data.participants) do
+                        if actor and actor ~= player and actor ~= anchor and actor.cell == anchor.cell then
+                            local gap = actor.position - anchor.position
+                            local dist = gap:length()
+                            if dist > 220 then
+                                idx = idx + 1
+                                local dest = anchor.position + gap * (95 / dist)
+                                local ok, err = pcall(function()
+                                    actor:sendEvent("Sentient_MeetAt", { dest = dest, anchor = anchor })
+                                end)
+                                if not ok then
+                                    print("[SENTIENT_GLOBAL MEET] could not send walk-over to '" .. tostring(actor.recordId) .. "': " .. tostring(err))
+                                end
+                            end
+                        end
+                    end
+                end
+            end
             for _, actor in ipairs(data.participants) do
                 if actor and actor ~= player then
                     pcall(function()
@@ -230,10 +253,17 @@ return {
 
         Sentient_UnstageConversation = function(data)
             if not data or type(data.participants) ~= "table" then return end
+            for _, other in ipairs(world.activeActors) do
+                local ok, err = pcall(function() other:sendEvent("Sentient_ChatterMute", { seconds = 0 }) end)
+                if not ok then
+                    print("[SENTIENT_GLOBAL CHATTER] could not restore '" .. tostring(other.recordId) .. "': " .. tostring(err))
+                end
+            end
             for _, actor in ipairs(data.participants) do
                 if actor then
                     pcall(function()
                         actor:sendEvent("Sentient_UnstageActor", {})
+                        actor:sendEvent("Sentient_ReturnHome", {})
                     end)
                 end
             end

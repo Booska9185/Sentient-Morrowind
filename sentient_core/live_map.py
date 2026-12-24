@@ -17,7 +17,7 @@ import sys
 from tempfile import NamedTemporaryFile
 import threading
 import time
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 import zlib
 
 from .panel_art import Tes3Bsa
@@ -31,7 +31,7 @@ CELL = 8192
 GRID = 65
 LOCAL_GRID = 33
 LOCAL_R = 1
-GROUND_DETAIL_SIZE = 512
+GROUND_DETAIL_SIZE = 256
 TERRAIN_COLOR_VERSION = 3
 SEEN_REACH = 9000
 BASE_TYPES = (b"STAT", b"DOOR", b"ACTI", b"CONT")
@@ -133,6 +133,141 @@ class _LoadFiles:
     source: str
 
 
+@dataclass(frozen=True)
+class OpenMWManifest:
+    """Read-only, explicitly selected two-config OpenMW 0.52 manifest.
+
+    This is staging infrastructure, not a replacement for _load_files.
+    It must not select the live index until the launcher, transport and all
+    index consumers share the same verified runtime identity.
+    """
+    files: _LoadFiles
+    scripts: tuple[tuple[str, Path], ...]
+    content_names: tuple[str, ...]
+    config_paths: tuple[Path, Path]
+
+
+def resolve_openmw_manifest(local_cfg: Path, user_cfg: Path, *, user_data: Path,
+                            virtual_data: tuple[Path, list[Path]] | None = None) -> OpenMWManifest:
+    """Resolve installed Windows 0.52 layout; reject unverified config layouts.
+
+    The normal launcher has a local openmw.cfg which selects ?userconfig?,
+    then a user openmw.cfg. Relative paths resolve beside their owning config.
+    The local data directory is highest priority, preserving OpenMW's VFS order.
+    """
+    local_cfg, user_cfg, user_data = (Path(p).resolve() for p in (local_cfg, user_cfg, user_data))
+    folders: list[Path] = []
+    content: list[str] = []
+    archives: list[str] = []
+    data_local = None
+    resources = None
+    config_directives = []
+    unsupported = {"replace"}
+
+    def path_value(value: str, owner: Path) -> Path:
+        token, suffix = next(((t, value[len(t):]) for t in ("?userdata?", "?userconfig?")
+                              if value.startswith(t)), ("", value))
+        if "?" in suffix or "%" in suffix or "&" in suffix:
+            raise ValueError(f"Unsupported OpenMW path syntax: {value!r}")
+        if token:
+            base = user_data if token == "?userdata?" else user_cfg.parent
+            if Path(suffix).is_absolute():
+                raise ValueError(f"Unsupported absolute token suffix: {value!r}")
+            return (base / suffix).resolve()
+        path = Path(value)
+        return (owner.parent / path).resolve()
+
+    def bare_filename(value: str) -> str:
+        if not value or Path(value).name != value or "/" in value or "\\" in value or ":" in value:
+            raise ValueError(f"Unexpected OpenMW content path: {value!r}")
+        return value
+
+    for owner in (local_cfg, user_cfg):
+        for lineno, raw in enumerate(owner.read_text(encoding="utf-8-sig").splitlines(), 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            if not sep:
+                continue
+            key, value = key.strip().casefold(), value.strip()
+            if key not in {"data", "data-local", "content", "fallback-archive", "config", "resources"} | unsupported:
+                continue
+            if value.startswith('"'):
+                if not value.endswith('"') or len(value) < 2 or '"' in value[1:-1]:
+                    raise ValueError(f"Unverified OpenMW quoted value at {owner}:{lineno}")
+                value = value[1:-1]
+            if not value or key in unsupported:
+                raise ValueError(f"Unverified OpenMW {key} at {owner}:{lineno}")
+            if key == "config":
+                config_directives.append((owner, path_value(value, owner)))
+            elif key == "resources":
+                resources = path_value(value, owner)
+            elif key == "data":
+                folders.append(path_value(value, owner))
+            elif key == "data-local":
+                data_local = path_value(value, owner)
+            elif key == "content":
+                content.append(bare_filename(value))
+            elif key == "fallback-archive":
+                archives.append(bare_filename(value))
+    if config_directives != [(local_cfg, user_cfg.parent)]:
+        raise ValueError("Unsupported OpenMW config chain (expected local -> selected user config only)")
+    if resources is None or data_local is None:
+        raise ValueError("OpenMW resources or data-local absent")
+    folders = [resources / "vfs", *folders, data_local]
+    if any(not p.is_dir() for p in folders):
+        raise ValueError("Missing OpenMW VFS directory: " + ", ".join(str(p) for p in folders if not p.is_dir()))
+    # Highest priority first, consistent with the existing _LoadFiles contract.
+    folders = list(dict.fromkeys(reversed(folders)))
+    if virtual_data is not None:
+        # A caller must explicitly attest which configured data folder is virtualized.
+        # The supplied overlay is already in descending priority; never infer it merely
+        # from the existence of an MO2 installation or inject it into unrelated folders.
+        physical_root, overlay = virtual_data
+        physical_root = Path(physical_root).resolve()
+        overlay = [Path(path).resolve() for path in overlay]
+        if (physical_root not in folders or not overlay or overlay[-1] != physical_root
+                or len(set(overlay)) != len(overlay) or any(not p.is_dir() for p in overlay)):
+            raise ValueError("Invalid explicit MO2 virtual data overlay")
+        at = folders.index(physical_root)
+        folders[at:at+1] = overlay
+
+    def required(name: str) -> Path:
+        for folder in folders:
+            direct = folder / name
+            if direct.is_file():
+                return direct
+            # OpenMW is case-insensitive even when the filesystem isn't.
+            matches = [p for p in folder.iterdir() if p.is_file() and p.name.casefold() == name.casefold()]
+            if len(matches) > 1:
+                raise ValueError(f"Ambiguous OpenMW content at {folder}: {name}")
+            if matches:
+                return matches[0]
+        raise FileNotFoundError(f"OpenMW content not found in VFS: {name}")
+
+    plugins, scripts = [], []
+    names = ["builtin.omwscripts", *content]
+    if len({name.casefold() for name in names}) != len(names):
+        raise ValueError("Duplicate OpenMW content name; runtime semantics unverified")
+    for name in names:
+        path = required(name)
+        suffix = path.suffix.casefold()
+        if suffix in {".esm", ".esp", ".omwgame", ".omwaddon"}:
+            plugins.append((name, path))
+        elif suffix == ".omwscripts":
+            scripts.append((name, path))
+        else:
+            raise ValueError(f"Unsupported OpenMW content format: {name}")
+    if not any(name.casefold() == "morrowind.esm" for name, _ in plugins):
+        raise ValueError("OpenMW manifest has no Morrowind.esm")
+    if len({name.casefold() for name in archives}) != len(archives):
+        raise ValueError("Duplicate OpenMW fallback archive name")
+    files = _LoadFiles(folders, plugins, [required(name) for name in archives],
+                      f"OpenMW explicit configs: {local_cfg} -> {user_cfg}")
+    return OpenMWManifest(files, tuple(scripts), tuple(names), (local_cfg, user_cfg))
+
+
 def _load_files(game_root: Path) -> _LoadFiles:
     root = Path(game_root).resolve()
     ini = root / "Morrowind.ini"
@@ -168,6 +303,75 @@ def _load_files(game_root: Path) -> _LoadFiles:
             archives.pop(name.lower(), None)
             archives[name.lower()] = path
     return _LoadFiles(folders, order, list(archives.values()), source)
+
+
+@dataclass(frozen=True)
+class GroundingSelection:
+    """Explicit immutable runtime identity and shared grounding input for all readers."""
+    runtime: str
+    root: Path
+    lore_path: Path
+    files: _LoadFiles
+    openmw_manifest: OpenMWManifest | None = None
+
+    def resolve(self, game_root: Path) -> tuple[list[tuple[str, Path]], str]:
+        if Path(game_root).resolve() != self.root:
+            raise ValueError("Grounding selection belongs to a different game directory")
+        return list(self.files.plugins), self.files.source
+
+
+def select_grounding(runtime: str, game_root: Path, index_dir: Path, *,
+                     openmw_manifest: OpenMWManifest | None = None) -> GroundingSelection:
+    """Build an explicit runtime contract; no launcher variable auto-activates it."""
+    root, index_dir = Path(game_root).resolve(), Path(index_dir).resolve()
+    if runtime == "mwse":
+        if openmw_manifest is not None:
+            raise ValueError("MWSE cannot use an OpenMW manifest")
+        return GroundingSelection(runtime, root, index_dir / "lore_morrowind.sqlite", _load_files(root))
+    if runtime == "openmw" and openmw_manifest is not None:
+        return GroundingSelection(runtime, root, index_dir / "lore_morrowind_openmw.sqlite", openmw_manifest.files, openmw_manifest)
+    raise ValueError("Unverified Morrowind runtime or missing OpenMW manifest")
+
+
+def select_launched_grounding(game_root: Path, index_dir: Path, env: Mapping[str, str]) -> GroundingSelection | None:
+    """Select only from an explicit launcher runtime and an attested read-only manifest.
+
+    OpenMW and MWSE must not share guessed load orders. The MO2 overlay is accepted
+    only when the launcher explicitly identifies its actual selected profile.
+    """
+    runtime = str(env.get("SENTIENT_MORROWIND_RUNTIME") or "").strip().casefold()
+    if not runtime:
+        return None  # legacy manual launch has not attested a runtime
+    if runtime == "mwse":
+        return select_grounding("mwse", game_root, index_dir)
+    if runtime != "openmw":
+        raise ValueError(f"Unsupported Morrowind runtime: {runtime}")
+    exe = Path(str(env.get("SENTIENT_MORROWIND_OPENMW_EXECUTABLE") or "")).expanduser()
+    if exe.name.casefold() != "openmw.exe" or not exe.is_file():
+        raise ValueError("Explicit OpenMW launcher executable is missing or invalid")
+    local_cfg = Path(str(env.get("SENTIENT_MORROWIND_OPENMW_LOCAL_CONFIG") or exe.parent / "openmw.cfg"))
+    user_cfg_value = env.get("SENTIENT_MORROWIND_OPENMW_USER_CONFIG")
+    if user_cfg_value:
+        user_cfg = Path(user_cfg_value)
+    else:
+        # Windows default local configuration layout only; redirected/alternate paths
+        # can be supplied by the launcher and must pass the resolver's config-chain check.
+        user_cfg = Path.home() / "Documents" / "My Games" / "OpenMW" / "openmw.cfg"
+    user_data = Path(str(env.get("SENTIENT_MORROWIND_OPENMW_USER_DATA") or user_cfg.parent))
+    profile_value = env.get("SENTIENT_MORROWIND_OPENMW_MO2_PROFILE")
+    virtual = None
+    if profile_value:
+        mo = find_mo2_instance(Path(game_root).resolve())
+        profile = Path(profile_value).resolve()
+        if not mo or mo["profile"].resolve() != profile:
+            raise ValueError("Explicit MO2 OpenMW profile does not match the actual selected instance")
+        overlay = [mo["overwrite"], *(mo["mods"] / line[1:].strip()
+                   for line in _lines(profile / "modlist.txt") if line.startswith("+")),
+                   Path(game_root) / "Data Files"]
+        physical = (Path(game_root) / "Data Files").resolve()
+        virtual = (physical, [Path(x).resolve() for x in overlay])
+    manifest = resolve_openmw_manifest(local_cfg, user_cfg, user_data=user_data, virtual_data=virtual)
+    return select_grounding("openmw", game_root, index_dir, openmw_manifest=manifest)
 
 
 def resolve_load_order(game_root: Path) -> tuple[list[tuple[str, Path]], str]:
@@ -973,8 +1177,12 @@ def _finite_number(value: Any, fallback: float) -> float:
 
 
 class LiveMap:
-    def __init__(self, game_root: str | Path, cache_dir: str | Path | None = None) -> None:
+    def __init__(self, game_root: str | Path, cache_dir: str | Path | None = None, *,
+                 grounding: GroundingSelection | None = None) -> None:
         self.root = Path(game_root)
+        if grounding is not None:
+            grounding.resolve(self.root)
+        self.grounding = grounding
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self._index: MapIndex | None = None
         self._files: _LoadFiles | None = None
@@ -1022,7 +1230,7 @@ class LiveMap:
     def _build(self) -> None:
         started = time.monotonic()
         try:
-            files = _load_files(self.root)
+            files = self.grounding.files if self.grounding is not None else _load_files(self.root)
             index = MapIndex()
             index.source = files.source
             for name, path in files.plugins:
@@ -1061,6 +1269,60 @@ class LiveMap:
         with self._lock:
             seen = set(self._seen.get(who, {}).get(WORLD_ID, []))
         return [dict(marker, seen=marker["id"] in seen) for marker in index.markers]
+
+    def nearby_named_places(self, cell: str, limit: int = 3) -> tuple[str, ...]:
+        """Resolve a known building to its real exits, then use existing map markers."""
+        index = self._index
+        if not index or not cell:
+            return ()
+        estate = cell.split(",", 1)[0].strip().casefold()
+        starts = [k for k in (cell.casefold(), estate) if k in index.cells]
+        if not starts:
+            starts = [k for k,c in index.cells.items() if isinstance(k,tuple) and c.name.casefold() == cell.casefold()][:4]
+        frontier, seen_keys, exits = list(dict.fromkeys(starts)), set(), []
+        for _ in range(8):
+            nxt = []
+            for key in frontier[:16]:
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                here = index.cells.get(key)
+                if not here:
+                    continue
+                if isinstance(key, tuple):
+                    exits.append(((key[0]+0.5)*CELL, (key[1]+0.5)*CELL))
+                    continue
+                for ref in here.refs.values():
+                    if ref.destination is None:
+                        continue
+                    dest = ref.destination_cell.casefold()
+                    if dest:
+                        if dest.split(",",1)[0].strip().casefold() == estate and dest not in seen_keys:
+                            nxt.append(dest)
+                    else:
+                        exits.append(ref.destination[:2])
+            frontier = list(dict.fromkeys(nxt))
+            if not frontier:
+                break
+        if not exits:
+            # Some plugins make an entrance one way. A placed exterior door is still an actual map anchor.
+            for key, ext in index.cells.items():
+                if not isinstance(key,tuple):
+                    continue
+                for ref in ext.refs.values():
+                    if ref.transform and ref.destination and ref.destination_cell.casefold() in seen_keys:
+                        exits.append(ref.transform[:2])
+        if not exits:
+            return ()
+        ranked = []
+        for marker in index.markers:
+            name = str(marker.get("name") or "")
+            if not name or name.casefold() == estate:
+                continue
+            distance = min(math.hypot(marker["x"]-x,marker["y"]-y) for x,y in exits)
+            if distance <= CELL*4:
+                ranked.append((distance,name))
+        return tuple(dict.fromkeys(name for _,name in sorted(ranked)))[:limit]
 
     def load_seen(self, path: Path) -> None:
         with self._lock:
@@ -1442,12 +1704,15 @@ _SERVICE: LiveMap | None = None
 _SERVICE_LOCK = threading.Lock()
 
 
-def service(game_root: str | Path, cache_dir: str | Path | None = None) -> LiveMap:
+def service(game_root: str | Path, cache_dir: str | Path | None = None, *,
+            grounding: GroundingSelection | None = None) -> LiveMap:
     global _SERVICE
     with _SERVICE_LOCK:
         if _SERVICE is None:
-            _SERVICE = LiveMap(game_root, cache_dir)
+            _SERVICE = LiveMap(game_root, cache_dir, grounding=grounding)
             _SERVICE.start()
+        elif _SERVICE.grounding != grounding:
+            raise ValueError("Live map already bound to a different runtime selection")
         return _SERVICE
 
 

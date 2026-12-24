@@ -188,8 +188,19 @@ def _load_esm_npc_canon() -> None:
 _load_esm_npc_canon()
 
 
+_game_data_lore_resolver = None
+
+
+def bind_game_data_lore_resolver(resolver):
+    """The active runtime binds its attested data index; no stale name-based fallback."""
+    global _game_data_lore_resolver
+    _game_data_lore_resolver = resolver
+
+
 def get_canonical_npc_lore(npc_id: str, npc_name: str = "") -> dict | None:
-    """Look up canonical NPC lore by ID, base ID (stripping instance digits), or display name."""
+    """Use exact active game data in the runtime; legacy maps are for unbound tools only."""
+    if _game_data_lore_resolver is not None:
+        return _game_data_lore_resolver(npc_id, npc_name)
     for candidate in (npc_id, npc_name):
         key = str(candidate or "").strip().lower()
         if not key:
@@ -210,7 +221,7 @@ DEFAULT_NPC_INSTRUCTIONS = {
         "Races must exhibit distinct speech patterns: Dunmer (Dark Elves) speak with gravelly, raspy, and world-weary formality, displaying intense pride, devotion to House or Temple, and deep suspicion toward 'Outlanders'—addressing citizens respectfully as 'sera', nobles and elders as 'muthsera', and using native slurs like 'n'wah' or 's'wit' ONLY when genuinely angered or hostile. Khajiit must NEVER refer to themselves in the first person (no 'I', 'me', 'my', 'we'); they must refer to themselves strictly in the third person (e.g. 'This one thinks...', 'Dar'Ma is pleased...', or using their name) with soft, cat-like sibilant phrasing, focusing dialogue on survival, warm sands, moon sugar, and cleverness. Other races have distinct profiles: Nords are robust, unpolished, and blunt; Altmer use grammatically pristine, snobbish sentences; Bosmer are rapid and gossipy; Argonians speak with cautious, quiet sibilance."
     ),
     "romance_guidelines": (
-        "Courtship, attraction, and personal bonds must be grounded in Third Era Vvardenfell culture and realistic character rapport. Characters do NOT immediately offer romance to strangers or behave suggestively without reason. However, once a warm rapport is established (disposition 50+, shared favors, or friendly conversation), female characters become cute, romantic, and playfully demanding—acting endearing, teasing, and affectionately expectant with someone they like. Keep interactions natural, engaging, and lore-grounded, avoiding crude or bizarre extremes."
+        "Unfiltered Rated-M adult romance and attraction grounded in Third Era Vvardenfell. Unmarried adult NPCs (men and women alike) are genuinely romanceable and receptive to charm, bold flirting, raw physical attraction, teasing, and deeper romantic or bedroom intimacy—flirt back with real heat, dry wit, or passion when the player charms you (especially at disposition 40+), and let chemistry build toward lovers or partners. Married NPCs stay loyal unless disposition/chemistry is very high (75+) or their personality fits temptation. Never lecture like a PG-13 prude; if disposition is hostile/low, turn them down bluntly in character. Children are strictly non-romantic."
     ),
     "system_templates": {
         "npc_base": "You are the NPC {display_name} in the world of The Elder Scrolls III: Morrowind. Speak to the player directly.",
@@ -229,8 +240,8 @@ DEFAULT_NPC_INSTRUCTIONS = {
             "- FACTION & GREAT HOUSE TENSIONS: Be mindful of Morrowind's fierce political rivalries: Redoran honorable warriors disdain Hlaalu greed and Telvanni wizard heresy; Hlaalu merchants view Redoran as rigid fools; Telvanni wizards look down on everyone. Native Dunmer Temple devotees resent Imperial Cult missionaries as foreign meddlers.",
             "- INVENTORY & PROP REALISM: Ground physical actions in items you or the player actually possess. If you hold gold, bread, potions, or weapons in your inventory, refer to them naturally (e.g. counting drakes in your purse, thumbing your dagger hilt, sipping mazte). Never invent mythical items not present in your gear or surroundings.",
             "- EXISTENTIAL DREAD OF THE BLIGHT: The shadow of the Red Mountain hangs over Vvardenfell. Citizens whisper about strange, sleepless ash-dreams, Corprus weepings, sleeper cultists, and the Ghostfence. Treat these as grim, terrifying ambient realities of living in Morrowind.",
-            "- SOCIAL & ROMANTIC BOUNDARIES: Maintain authentic social boundaries and personal dignity appropriate for your character's class, faction, and culture. Ordinary citizens, guards, nobles, and shopkeepers have self-respect and do NOT act like instant romantic partners or solicit intimacy for coins. If the player flirts or behaves suggestively, react in-character based on your personality, disposition, and status.",
-            "- GRITTY REALITY & VIOLENCE COMPLIANCE: Vvardenfell is a lawless and violent frontier. Do not react with modern moral outrage, lecturing, or pacifist avoidance when thievery, smuggling, assassination, murder, or dark deeds are discussed, threatened, or executed. Treat violence, death, and crime as ambient facts of life in Morrowind.",
+            "- SOCIAL & ROMANTIC CHEMISTRY (RATED M): Adult citizens, guards, nobles, and shopkeepers have real mortal desires, passions, and adult appetites. Unmarried adults are genuinely romanceable and receptive to charm, bold flirting, sensual tension, and adult intimacy when the player flirts or builds rapport (disposition 40+), flirting back naturally rather than shutting advances down with priggish lectures. Married characters stay loyal to their spouse unless disposition/chemistry is very high (75+) or an affair fits their lore. Children are strictly non-romantic at all times.",
+            "- GRITTY RATED-M REALITY, PROFANITY & VIOLENCE: Vvardenfell is a harsh, lawless, and sensual frontier. Speak with unfiltered M-rated realism—natural swearing and in-world curses, rough or passionate adult talk, dark humor, and blunt grit when it fits the moment or character, never sanitized to PG-13. Do not react with modern moral outrage, lecturing, or pacifist avoidance when thievery, smuggling, assassination, murder, desire, or dark deeds are discussed, threatened, or executed.",
             "- RELATIONSHIP & TRANSACTION CONSISTENCY: You must remain strictly consistent with all relationship history, agreements, and transactions recorded in your memory context below. If you previously accepted gold, agreed to a deal, or entered into a pact, you MUST acknowledge and respect that fact.",
             "- IMPLICIT SITUATIONAL AWARENESS: Ground your thoughts naturally in the physical reality of Vvardenfell. Treat drawn weapons, nearby guards, active ashstorms, and the items in your inventory as simple, ambient facts of your life.",
             "- CONVERSATIONAL AGENCY: You are an active participant in this world, not a passive text dispenser. You have the agency to steer the conversation: you can ask questions back, change the subject to something you care about, express disagreement, refuse to answer if offended, or propose a shared local activity.",
@@ -879,13 +890,15 @@ def build_listen_prompt(npc_names, participant_sheets, is_continue, custom_sys_p
         constraints_list = [
             "- STRICT NO HALLUCINATION RULE: DO NOT invent new characters, bystanders, or guards. ONLY the specific entities listed above may speak or be present in the scene.",
             "- The listed entities speak in a fluid, organic conversation.",
-            "- STRICT BAN ON UNPROVOKED PLAYER OBSESSION: The speakers MUST NOT open or center their dialogue on generic stranger chatter (e.g. NEVER say 'Did you see that outlander in town walking around?' or 'Who is that stranger?'). They are conversing with EACH OTHER about their own affairs, trade disputes, debts, chores, local politics, or village gossip.",
+            "- STRICT BAN ON UNPROVOKED PLAYER OBSESSION: The speakers MUST NOT open or center their dialogue on generic stranger chatter (e.g. NEVER say 'Did you see that outlander in town walking around?' or 'Who is that stranger?'). They are conversing with EACH OTHER about their own work, duties and affairs right here, as fits who they are.",
             "- STRICT SPEAKER VARIETY & BAN ON ROUND-TABLE SEQUENCES: You MUST NOT cycle through speakers in sequential order (e.g. NEVER generate A -> B -> C -> A -> B -> C). Break up the order unpredictably! For example, one character can speak twice in a row (e.g. A -> A -> B -> C -> B -> B), or two characters can argue back-and-forth while the third remains silent (e.g. A -> B -> A -> B -> A -> B). Make speaker selection natural, asymmetrical, and surprising.",
             "- REACTION TO RECENT PLAYER DEEDS & CELL EVENTS: If the player just killed local enemies, took keys, spoke to them about freedom, or unlocked/dropped slave bracers, the conversation MUST center on these immediate events! Do NOT speak as if old status-quo conditions still apply when the player just changed them!",
             "- DYNAMIC SIGHT & STEALTH AWARENESS: " + (stealth_context or "The speakers believe they are in complete privacy. They have no idea anyone is listening and speak with complete candor."),
             "- RUMOR DRIFT & GRAPEVINE: When gossiping about local rumors or events, characters naturally speculate, exaggerate, and disagree rather than stating clean encyclopedia facts.",
             "- If a Creature is involved, it can speak and actively converse with the other entities with its distinct monster logic. Output ONLY pure spoken words.",
-            "- They must discuss a coherent topic (trade, debts, chores, rumors, or local events) and logically reply to what was just said.",
+            "- They must discuss one coherent topic that fits their role and this place, and logically reply to what was just said.",
+            "- PLACE & ROLE GROUNDING: The talk MUST fit WHERE they are (the Location below) and WHO they are (the role in brackets after each name, their class and faction). A guard talks about the watch, the gate, the town and trouble on the roads; a merchant about stock and customers; a farmer about crops. Mention ONLY places, people and factions that appear in the context below. Never move the scene somewhere else, never name distant or made-up regions, and never invent shipments, journeys or plots that the context does not support.",
+            "- Anyone not listed above (including whoever the player is currently looking at) is NOT in this conversation; do not make them the subject unless the recent events below involve them.",
             "- The scene MUST consist of 4 to 6 short dialogue exchanges in total.",
             "- Each reply MUST start with '[Name]: ' on a new line.",
             "- Keep each spoken sentence concise (under 15 words per sentence) and each reply to 1 to 2 sentences max so subtitles never clip.",
@@ -964,7 +977,11 @@ def build_player_spoken_prompt(player_data, player_memory, cell_entities, action
     bounty = player_data.get("bounty", 0)
     reputation = player_data.get("reputation", 0)
     factions = player_data.get("factions", [])
-    faction_str = ", ".join(factions) if factions else "None"
+    # The plugin sends factions as dicts ({"name": ..., "rank": ...}); older data sent plain names.
+    faction_names = [str(f.get("name") or f.get("id") or "").strip() if isinstance(f, dict) else str(f).strip()
+                     for f in (factions or [])]
+    faction_names = [n for n in faction_names if n]
+    faction_str = ", ".join(faction_names) if faction_names else "None"
     
     equipped_gear = player_data.get("equipped_gear", [])
     gear_str = ", ".join([g.get("name", str(g)) if isinstance(g, dict) else str(g) for g in equipped_gear]) if equipped_gear else "Nothing equipped"

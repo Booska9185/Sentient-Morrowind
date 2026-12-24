@@ -28,28 +28,50 @@ def _is_openmw(application):
     return Path(application).name.casefold() == "openmw.exe"
 
 
-def _openmw_launch_env(organizer):
-    """MO2 owns VFS priority; write to the exact file OpenMW Player exports."""
-    env = dict(os.environ)
-    for key in ("SENTIENT_OPENMW_PROFILE", "SENTIENT_OPENMW_RESPONSE"):
-        env.pop(key, None)
+def _morrowind_launch_env(organizer, application, base=None):
+    """Attest the exact MO2 game callback; never inherit another engine's route."""
+    env = dict(os.environ if base is None else base)
+    for key in list(env):
+        if (key.upper().startswith(("SENTIENT_MORROWIND_OPENMW_", "SENTIENT_OPENMW_"))
+                or key.upper() in ("SENTIENT_MORROWIND_RUNTIME", "SENTIENT_MORROWIND_LAUNCH_BINARY")):
+            env.pop(key, None)
+    exe = Path(application)
+    binary = exe.name.casefold()
+    if binary not in ("morrowind.exe", "openmw.exe") or not exe.is_absolute() or not exe.is_file():
+        raise ValueError("MO2 did not supply an existing absolute game executable")
+    exe = exe.resolve(strict=True)
+    env["SENTIENT_MORROWIND_LAUNCH_BINARY"] = str(exe)
+    env["SENTIENT_MORROWIND_RUNTIME"] = "openmw" if binary == "openmw.exe" else "mwse"
+    if binary == "morrowind.exe":
+        return env
+    env["SENTIENT_MORROWIND_OPENMW_EXECUTABLE"] = str(exe)
+    # MO2's selected profile, not an inherited profile name or guessed Default.
+    paths = []
     try:
         profile = organizer.profile()
-        path = Path(profile.absolutePath()) if profile is not None else None
-        if path is not None and path.is_absolute() and path.is_dir():
-            env["SENTIENT_OPENMW_PROFILE"] = str(path)
+        if profile is not None:
+            paths.append(Path(profile.absolutePath()))
     except (AttributeError, OSError, TypeError, ValueError):
         pass
     try:
-        resolved = organizer.resolvePath("scripts/sentient_morrowind/ai_response.json")
-        if resolved:
-            visible = Path(resolved)
-            if (visible.is_absolute() and visible.is_file()
-                    and tuple(p.casefold() for p in visible.parts[-3:]) ==
-                        ("scripts","sentient_morrowind","ai_response.json")):
-                env["SENTIENT_OPENMW_RESPONSE"] = str(visible)
+        paths.append(Path(organizer.profilePath()))
     except (AttributeError, OSError, TypeError, ValueError):
         pass
+    profiles = {p.resolve(strict=True) for p in paths if p.is_absolute() and p.is_dir()}
+    if len(profiles) != 1:
+        raise ValueError("MO2 selected OpenMW profile missing or ambiguous")
+    profile = next(iter(profiles))
+    env["SENTIENT_MORROWIND_OPENMW_MO2_PROFILE"] = str(profile)
+    env["SENTIENT_OPENMW_PROFILE"] = str(profile)  # older helper compatibility
+    try:
+        visible = Path(organizer.resolvePath("scripts/sentient_morrowind/ai_response.json"))
+        if (not visible.is_absolute() or not visible.is_file()
+                or tuple(p.casefold() for p in visible.parts[-3:]) !=
+                    ("scripts", "sentient_morrowind", "ai_response.json")):
+            raise ValueError("invalid resolved response file")
+        env["SENTIENT_OPENMW_RESPONSE"] = str(visible.resolve(strict=True))
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass  # diagnostic legacy hint only; backend attested OpenMW data-local is authoritative
     return env
 
 
@@ -132,6 +154,9 @@ class SentientStartup(mobase.IPluginTool):
 
         previous = self.sessions.get(key)
         if previous and previous[0].poll() is None:
+            if key == "morrowind" and any(Path(p).name.casefold() != Path(application).name.casefold() for p in previous[2]):
+                print("Sentient: another Morrowind runtime is already running; close that session first.")
+                return True
             previous[2].add(os.path.normcase(application))
             return True
 
@@ -153,13 +178,11 @@ class SentientStartup(mobase.IPluginTool):
             if ini and Path(ini).is_file():
                 argv.extend(("--oblivion-ini", ini))
         try:
-            launch_options = {"env": _openmw_launch_env(self.organizer)} if _is_openmw(application) else {}
+            launch_options = {"env": _morrowind_launch_env(self.organizer, application)} if key == "morrowind" else {}
             with log_path.open("a", encoding="utf-8") as log:
-                if launch_options and not launch_options["env"].get("SENTIENT_OPENMW_RESPONSE"):
-                    print("OpenMW: no Sentient response file resolved through MO2; check the enabled Sentient mod and OpenMW Player profile.", file=log, flush=True)
                 proc = subprocess.Popen(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=log,
                                         stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW, **launch_options)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             print(f"Sentient startup failed for {root}: {exc}")
         else:
             self.sessions[key] = proc, stop, {os.path.normcase(application)}

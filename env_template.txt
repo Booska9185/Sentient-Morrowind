@@ -119,3 +119,6 @@ MWSE_TEXT_ENCODING=cp1252
 # ==============================================================================
 # Verbose logging: startup banner, per-request IPC trace, provider self-test.
 # SENTIENT_DEBUG=1
+
+# NPC factual bios come from resolved game records.
+NPC_BIO_MODE=game_data

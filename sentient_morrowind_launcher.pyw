@@ -182,9 +182,15 @@ class LauncherWindow:
             if python_exe.name.lower() == "pythonw.exe" and (python_exe.parent / "python.exe").is_file():
                 python_exe = python_exe.parent / "python.exe"
             flags = sentient_oneclick.PY_FLAGS if private else []
+            env = dict(os.environ)
+            env["SENTIENT_MORROWIND_RUNTIME"] = self.engine.get()
+            if self.engine.get() == "openmw":
+                env["SENTIENT_MORROWIND_OPENMW_EXECUTABLE"] = str(game_path)
+            else:
+                env.pop("SENTIENT_MORROWIND_OPENMW_EXECUTABLE", None)
             self.daemon = subprocess.Popen(
                 [str(python_exe), *flags, "-B", str(main_py)],
-                cwd=str(self.install_root),
+                cwd=str(self.install_root), env=env,
                 creationflags=CREATE_NO_WINDOW,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

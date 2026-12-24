@@ -7,6 +7,7 @@ KV-cached system prompt.
 from __future__ import annotations
 
 import csv
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -149,7 +150,11 @@ def _parse_item_tags(tag_pattern: str, reply_text: str) -> list[tuple[str, int]]
 # actions the speaker cannot plausibly take (inducting you into a faction they are not
 # in, pardoning a bounty when they are not law or the Thieves Guild) are dropped.
 
-_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+def _data_dir() -> Path:
+    root = os.environ.get("SENTIENT_GAME_ROOT")
+    if root:
+        return Path(root).resolve() / "data"
+    return Path(__file__).resolve().parents[3] / "data"
 _LOOKUPS: dict[str, tuple[dict[str, str], dict[str, str], dict[str, str]]] = {}
 
 # MWSE skill index order (tes3.skill) with OpenMW skill ids and display names.
@@ -177,7 +182,7 @@ def _lookup(kind: str) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     by_id: dict[str, str] = {}
     by_name: dict[str, str] = {}
     display: dict[str, str] = {}
-    path = _DATA_DIR / ("esm_spells_magic.csv" if kind == "spell" else "esm_factions.csv")
+    path = _data_dir() / ("esm_spells_magic.csv" if kind == "spell" else "esm_factions.csv")
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             for row in csv.DictReader(fh):
@@ -192,8 +197,10 @@ def _lookup(kind: str) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
                     display[rid] = name or rid
                 if name:
                     by_name.setdefault(_norm(name), rid)
-    except OSError:
-        pass
+    except OSError as exc:
+        raise ValueError(f"{kind} records unavailable: {path.name}: {exc}") from exc
+    if not by_id:
+        raise ValueError(f"{kind} records unavailable: {path.name} contains no valid IDs")
     _LOOKUPS[kind] = (by_id, by_name, display)
     return _LOOKUPS[kind]
 
@@ -204,9 +211,6 @@ def _resolve(kind: str, value: Any) -> tuple[str, str] | None:
     if not key:
         return None
     rid = by_id.get(key) or by_name.get(key)
-    if not rid and not by_id:
-        # No record file shipped: trust the id rather than block every action.
-        return str(value).strip(), str(value).strip()
     return (rid, display.get(rid, rid)) if rid else None
 
 
@@ -261,13 +265,21 @@ def validate_engine_actions(
         kind = str(act.get("action") or "").lower()
         act = dict(act)
         if kind == "teach_spell":
-            hit = _resolve("spell", act.get("spell_id"))
+            try:
+                hit = _resolve("spell", act.get("spell_id"))
+            except ValueError as exc:
+                dropped.append(f"{kind}: {exc}")
+                continue
             if not hit:
                 dropped.append(f"teach_spell: no spell '{act.get('spell_id')}' in the game")
                 continue
             act["spell_id"], act["spell_name"] = hit[0], hit[1]
         elif kind in ("faction_join", "faction_promote"):
-            hit = _resolve("faction", act.get("faction_id"))
+            try:
+                hit = _resolve("faction", act.get("faction_id"))
+            except ValueError as exc:
+                dropped.append(f"{kind}: {exc}")
+                continue
             if not hit:
                 dropped.append(f"{kind}: no faction '{act.get('faction_id')}' in the game")
                 continue

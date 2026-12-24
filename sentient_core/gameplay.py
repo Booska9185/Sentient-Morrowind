@@ -41,6 +41,12 @@ GAMEPLAY_SETTINGS: dict[str, dict[str, Any]] = {
         "help": "Speak replies aloud when you use the '* Chat *' topic in the normal dialogue menu. "
                 "Turn off to keep the dialogue window text-only, like the original game.",
     },
+    "RADIANT_REST_ENABLED": {
+        "default": "true",
+        "kind": "bool",
+        "label": "Rest between NPC conversations",
+        "help": "MWSE: after an automatic group conversation finishes, allow 20 seconds of normal behavior before another starts. Manual talk remains immediate.",
+    },
     "MIC_READY_ICON": {
         "default": "true",
         "kind": "bool",
@@ -136,6 +142,7 @@ def engine_config(*, env_path: Union[str, Path, None] = None) -> dict[str, Any]:
         "text_input_enabled": is_on("TEXT_INPUT_ENABLED", env_path=env_path),
         "dialogue_chat_voice": is_on("DIALOGUE_CHAT_VOICE", env_path=env_path),
         "mic_ready_icon": is_on("MIC_READY_ICON", env_path=env_path),
+        "radiant_rest_enabled": is_on("RADIANT_REST_ENABLED", env_path=env_path),
         "show_active_npc_name": is_on("SHOW_ACTIVE_NPC_NAME", env_path=env_path),
         "generated_names_enabled": is_on("GENERATED_NAMES_ENABLED", env_path=env_path),
         "creature_speech": get("CREATURE_SPEECH", env_path=env_path),

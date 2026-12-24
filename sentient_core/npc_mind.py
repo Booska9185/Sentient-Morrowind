@@ -76,6 +76,14 @@ STANDARD = (
     "- Thick skin: orders, blunt words, rough jokes, haggling and requests are normal and never offend you. You may refuse or "
     "grumble in character, but you don't take offence. Only a real insult, a threat or harm to you or yours sours your mood, "
     "and even then you answer in proportion, like an adult: no wounded speeches, no lectures about tone or manners.",
+    "- Rated-M adult world & romance: Use fuck, fucking, shit, damn, bastard and bloody hell without asterisks or euphemisms. Rough speakers swear casually among friends and more sharply in arguments. Reserved speakers curse sparingly. Dunmer can mix in insults like s'wit or n'wah when appropriate. speak like real adults in an M-rated game—unfiltered grit, natural cursing and in-world "
+    "profanity when angry, stressed, drinking, fighting or passionate, dark humor, and raw adult attraction without PG-13 "
+    "sanitization or priggishness. Unmarried adults are genuinely romanceable and receptive to charm, bold flirting, sensual "
+    "tension and explicit intimacy. Unmarried adults who find the player attractive make the first move themselves: they "
+    "flirt openly, make bold, explicit advances, suggest a bed or a night together, and keep pursuing the player across "
+    "conversations; they answer the player's passes in kind, never playing dumb or changing the subject, unless openly "
+    "hostile. Married adults stay loyal unless disposition is very high, 75+, or an affair fits their lore. Children are "
+    "strictly non-romantic at all times.",
     "- Spoken words only: no actions in asterisks or brackets, no lists, no narration, no talk of games, AI, prompts or rules.",
 )
 CREATURE_STANDARD = (
@@ -289,9 +297,34 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
 
+def _known_creature_hint(target, creature):
+    if creature:
+        return True
+    for field in ("creature", "is_creature"):
+        value = target.get(field)
+        if type(value) is bool or (type(value) is int and value in (0, 1)):
+            return bool(value)
+    return None
+
+
+def _unique_named_npc(rows, target, creature):
+    """Resolve a name-only fallback only when observed traits disambiguate it."""
+    if len(rows) <= 1:
+        return rows[0] if rows else None
+    candidates = list(rows)
+    for field, column in (("race", 3), ("class", 4)):
+        observed = str(target.get(field) or "").strip().casefold()
+        if observed:
+            candidates = [r for r in candidates if str(r[column] or "").strip().casefold() == observed]
+    observed_creature = _known_creature_hint(target, creature)
+    if observed_creature is not None:
+        candidates = [r for r in candidates if bool(r[8]) == observed_creature]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 class Mind:
     def __init__(self, game: str, backend_root: Path, game_root: Optional[Path] = None, package: str = "",
-                 data_dir: Optional[Path] = None, log: Callable[[str], None] = print):
+                 data_dir: Optional[Path] = None, log: Callable[[str], None] = print, *, grounding=None):
         self.game = game
         self.title, self.world = GAME_TITLES.get(game, ("the game", "this land"))
         self.backend_root = Path(backend_root)
@@ -299,7 +332,12 @@ class Mind:
         self.package = package
         self.data = Path(data_dir or (self.backend_root / "npc_mind_data"))
         self.data.mkdir(parents=True, exist_ok=True)
-        self.lore_path = self.data / f"lore_{game}.sqlite"
+        if grounding is not None:
+            if game != "morrowind":
+                raise ValueError("Morrowind grounding cannot bind a different game")
+            grounding.resolve(self.game_root)
+        self.grounding = grounding
+        self.lore_path = grounding.lore_path if grounding is not None else self.data / f"lore_{game}.sqlite"
         # Test suites set SENTIENT_NPC_MIND_STATE_DIR to a temp folder (inherited by their subprocesses) so a test
         # never writes the game's real NPC memory; unset, the state lives next to the lore library as always.
         state_dir = os.environ.get("SENTIENT_NPC_MIND_STATE_DIR", "").strip()
@@ -308,6 +346,7 @@ class Mind:
         self.state_path = (Path(state_dir) if state_dir else self.data) / f"state_{game}.sqlite"
         self.log = log
         self._local = threading.local()
+        self._shared_lore_stamp = None
         self._lock = threading.RLock()
         self._llm: Optional[Callable[[str, list, int], str]] = None
         self._jobs: "queue.Queue[tuple]" = queue.Queue()
@@ -327,7 +366,11 @@ class Mind:
         threading.Thread(target=self._worker, name="npc-mind-worker", daemon=True).start()
 
     # -- saves: what NPCs know about the player travels with each save, like the game's own memory
-    SAVE_TABLES = ("events", "remember", "hooks", "overrides", "dm_changes") + social_dialogue.TABLES
+    # Every player/branch-specific transcript, fact, correction and dialogue cursor
+    # must travel with its save. Leaving said global leaked "already told the player"
+    # across genuinely new sessions even when world_id and memory databases differed.
+    SAVE_TABLES = ("said", "canon", "corrections", "npc_town", "dm_state",
+                   "events", "remember", "hooks", "overrides", "dm_changes") + social_dialogue.TABLES
     MAX_SAVES = 400
 
     def _snapshot(self, con: sqlite3.Connection) -> str:
@@ -384,16 +427,19 @@ class Mind:
         if not save or save.lower() == "default" or (save == self.save_id and not loaded):
             return
         con = self._state()
-        with self._lock, con:
-            if self.save_id and self.save_id != save:
-                self._keep_snapshot(con, self.save_id, self._snapshot(con))
-            get = lambda s: (con.execute("SELECT data FROM save_states WHERE save=?", (s,)).fetchone() or [None])[0] if s else None
-            blob = (get(parent) or get(save)) if loaded else (get(save) or get(parent))
-            if blob is not None or self.save_id or con.execute("SELECT 1 FROM save_states LIMIT 1").fetchone():
-                if blob is not None or save != self.save_id:
-                    self._restore(con, blob)
-            con.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('save', ?)", (save,))
-        self._switched(save)
+        with self._lock:
+            with con:
+                if self.save_id == save and not loaded:
+                    return
+                if self.save_id and self.save_id != save:
+                    self._keep_snapshot(con, self.save_id, self._snapshot(con))
+                get = lambda s: (con.execute("SELECT data FROM save_states WHERE save=?", (s,)).fetchone() or [None])[0] if s else None
+                blob = (get(parent) or get(save)) if loaded else (get(save) or get(parent))
+                if blob is not None or self.save_id or con.execute("SELECT 1 FROM save_states LIMIT 1").fetchone():
+                    if blob is not None or save != self.save_id:
+                        self._restore(con, blob)
+                con.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('save', ?)", (save,))
+            self._switched(save)
         self.log(f"[NPC ENGINE] playing save '{save}'" + (f" (from '{parent}')" if parent else ""))
 
     def save_game(self, save: str, continue_as: str = "") -> None:
@@ -426,23 +472,40 @@ class Mind:
 
     # -- storage
     def _lore(self) -> Optional[sqlite3.Connection]:
-        if not self.lore_path.is_file():
-            return None
+        stamp = lore_index.read_token(self.game, self.lore_path)
         con = getattr(self._local, "lore", None)
-        stamp = self.lore_path.stat().st_mtime
+        if stamp is None:
+            if con is not None:
+                con.close()
+                self._local.lore, self._local.lore_stamp = None, None
+            with self._lock:
+                if self._shared_lore_stamp is not None:
+                    self._shared_lore_stamp = None
+                    self._names, self._runtime = None, None
+                    self._vocab_cache.clear()
+                    self._phrase_cache.clear()
+                    self._resolved.clear()
+            return None
         if con is None or getattr(self._local, "lore_stamp", None) != stamp:
             try:
                 if con is not None:
                     con.close()
             except Exception:
                 pass
-            con = sqlite3.connect(self.lore_path.resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+            con = sqlite3.connect(Path(self.lore_path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+            if lore_index.read_token(self.game, self.lore_path) != stamp:
+                con.close()
+                self._local.lore, self._local.lore_stamp = None, None
+                return None
             self._local.lore, self._local.lore_stamp = con, stamp
             with self._lock:
-                self._names, self._runtime = None, None
-                self._vocab_cache.clear()
-                self._phrase_cache.clear()
-                self._resolved.clear()
+                # A new IPC thread needs its own connection, not a cold shared index.
+                if stamp != self._shared_lore_stamp:
+                    self._shared_lore_stamp = stamp
+                    self._names, self._runtime = None, None
+                    self._vocab_cache.clear()
+                    self._phrase_cache.clear()
+                    self._resolved.clear()
         return con
 
     def _state(self) -> sqlite3.Connection:
@@ -466,11 +529,25 @@ class Mind:
                     def read_file(rel: str) -> Optional[bytes]:
                         where, src = lib.locate(rel)
                         return lib.read(where, src, rel) if where else None
-                ok = lore_index.ensure(self.game, self.game_root, self.lore_path, lm.resolve_load_order, read_file, self.log)
+                resolver = self.grounding.resolve if self.grounding is not None else lm.resolve_load_order
+                ok = lore_index.ensure(self.game, self.game_root, self.lore_path, resolver, read_file, self.log)
+                if ok and self.grounding is not None:
+                    actual_order, _ = resolver(self.game_root)
+                    ok = lore_index.current_signature(self.lore_path) == lore_index.load_order_signature(actual_order, self.game)
                 self._ready = ok
                 if ok:
                     self.revalidate_canon()
+                # Same existing background thread. Refresh is strictly read-only; changed
+                # manifests revoke static evidence until normal restart or verified recovery.
+                while True:
+                    time.sleep(lore_index._ATTESTATION_POLL)
+                    was_ready = self._ready
+                    self._ready = lore_index.refresh_attestation(self.game, self.game_root, self.lore_path,
+                                                                       resolver, self.log)
+                    if self._ready and not was_ready:
+                        self.revalidate_canon()
             except Exception as e:
+                self._ready = False
                 self.log(f"[NPC ENGINE] lore library unavailable: {e}")
         threading.Thread(target=run, name="npc-mind-lore", daemon=True).start()
 
@@ -482,13 +559,14 @@ class Mind:
 
     # -- resolving the runtime NPC to its records
     def _runtime_order(self) -> tuple[list[str], list[str]]:
+        con = self._lore()
+        if con is None:
+            return [], []
         if self._runtime is None:
             full, light = [], []
-            con = self._lore()
-            if con is not None:
-                row = con.execute("SELECT v FROM meta WHERE k='runtime_order'").fetchone()
-                for name, is_light in json.loads(row[0]) if row else []:
-                    (light if is_light else full).append(name)
+            row = con.execute("SELECT v FROM meta WHERE k='runtime_order'").fetchone()
+            for name, is_light in json.loads(row[0]) if row else []:
+                (light if is_light else full).append(name)
             self._runtime = (full, light)
         return self._runtime
 
@@ -520,12 +598,13 @@ class Mind:
         environment = environment or {}
         npc_id = str(npc_id or "").strip()
         name = str(name or target.get("name") or "").strip()
-        cache_key = (npc_id, name)
+        cache_key = (npc_id, name, str(target.get("race") or ""), str(target.get("class") or ""),
+                     _known_creature_hint(target, creature))
+        con = self._lore()
         with self._lock:
-            base = self._resolved.get(cache_key)
+            base = self._resolved.get(cache_key) if con is not None else None
         if base is None:
             base = Npc(id=npc_id, key="", name=name, creature=creature)
-            con = self._lore()
             row = None
             if con is not None:
                 for key in self._key_for(npc_id):
@@ -534,9 +613,9 @@ class Mind:
                         break
                 if row is None and name:
                     rows = con.execute("SELECT * FROM npcs WHERE name=? COLLATE NOCASE", (name,)).fetchall()
-                    race = str(target.get("race") or "").lower()
-                    rows.sort(key=lambda r: (race and r[3].lower() != race, r[8] != (1 if creature else 0)))
-                    row = rows[0] if rows else None
+                    row = _unique_named_npc(rows, target, creature)
+                    if row is None and len(rows) > 1:
+                        self.log(f"[NPC ENGINE] ambiguous NPC record: {name}; {len(rows)} same-name candidates, no unique identity")
             if row:
                 cols = ["key", "edid", "name", "race", "class", "factions", "packages", "plugin", "creature", "voice",
                         "race_key", "class_key", "faction_keys", "home", "town", "world"]
@@ -552,8 +631,9 @@ class Mind:
                 base.modded = bool(base.plugin) and not lore_index.is_base_plugin(self.game, base.plugin)
                 base.packages = json.loads(r["packages"] or "[]")
                 base.creature = base.creature or bool(r["creature"])
-            with self._lock:
-                self._resolved[cache_key] = base
+            if con is not None:
+                with self._lock:
+                    self._resolved[cache_key] = base
         npc = Npc(**{**base.__dict__})
         # what the game says now beats the records
         npc.race = str(target.get("race") or npc.race or "").strip()
@@ -582,20 +662,26 @@ class Mind:
 
     # ------------------------------------------------------------------------------------------- 2. knowledge
     def _fts(self, con: sqlite3.Connection, terms: Iterable[str], limit: int = 80) -> list[tuple]:
-        phrases = []
-        for t in terms:
-            t = re.sub(r"[^\w\s']", " ", str(t or "")).strip()
-            if len(t) >= 3 and t.lower() not in STOP:
-                phrases.append('"' + t.replace('"', "") + '"')
-        if not phrases:
-            return []
-        q = " OR ".join(dict.fromkeys(phrases))
         try:
+            phrases = []
+            for t in terms:
+                t = re.sub(r"[^\w\s']", " ", str(t or "")).strip()
+                if t.lower() in STOP:
+                    continue
+                if len(t) >= 3:
+                    phrases.append('"' + t.replace('"', "") + '"')
+                elif t and con.execute("SELECT 1 FROM names WHERE lname=?", (t.casefold(),)).fetchone():
+                    # FTS5's normal unicode61 tokenizer accepts short exact indexed terms.
+                    phrases.append('"' + t.replace('"', "") + '"')
+            if not phrases:
+                return []
+            q = " OR ".join(dict.fromkeys(phrases))
             return con.execute(
                 "SELECT d.id, d.kind, d.title, d.body, d.plugin, d.place, bm25(docs_fts), d.topic FROM docs_fts "
                 "JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ? ORDER BY bm25(docs_fts) LIMIT ?",
                 (q, limit)).fetchall()
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            self.log(f"[NPC ENGINE] lore retrieval failed: {exc}")
             return []
 
     def _place_terms(self, cell: str) -> list[str]:
@@ -656,8 +742,32 @@ class Mind:
 
     def knowledge(self, npc: Npc, extra_terms: Sequence[str] = (), limit: int = 4, exclude: Optional[set] = None,
                   query_hit: bool = False) -> list[tuple[int, str]]:
-        """(doc id, line) facts this NPC would know, best first."""
+        """(source id, line) exact actor-owned evidence, never a guessed book or another actor's knowledge."""
         con = self._lore()
+        if self.game == "morrowind":
+            if con is None or not npc.key or not query_hit or not extra_terms:
+                return []
+            terms={w.casefold() for w in extra_terms if len(str(w))>=4 and str(w).casefold() not in
+                   {"what","about","know","would","should","there","their","here","your","tell","please","think"}}
+            if not terms:return []
+            rows=con.execute("""SELECT info_id,topic,response,winning_plugin FROM tes3_info_records
+                WHERE actor=? COLLATE NOCASE AND dialogue_type IN (0,1,2) AND conditions='[]' AND quest_flags='[]'
+                AND COALESCE(player_faction,'')='' AND COALESCE(result_script,'')=''
+                AND COALESCE(rank,-1)=-1 AND COALESCE(player_rank,-1)=-1
+                AND COALESCE(disposition_or_journal_index,0)<=0
+                AND (topic LIKE 'Greeting %' OR topic IN ('little advice','popular potions','popular scrolls',
+                 'Background','practice your skills','geography of Vvardenfell','geography of Morrowind','my trade'))
+                LIMIT 120""",(npc.key,))
+            ranked=[]
+            for iid,topic,body,plugin in rows:
+                source=f"tes3:{topic}:{iid}"
+                if source in (exclude or ()) or "%" in body:continue
+                if self.NOT_KNOWLEDGE_TOPIC.search(topic or "") or re.search(r"\b(?:secret|mission|stolen|killed|heard that|last night|you (?:promised|agreed)|caius cosades|blades)\b",body,re.I):continue
+                overlap=terms.intersection(re.findall(r"[a-z]{4,}",(topic+" "+body).casefold()))
+                if overlap:ranked.append((len(overlap),source,topic,body,plugin))
+            ranked.sort(key=lambda r:(-r[0],r[1]))
+            return [(source,f"- Own public authored game dialogue ({plugin}, {topic}, INFO {source.rsplit(':',1)[-1]}): {_clip(body,260)}. "
+                     "Use as an established public statement, never a current event or quest outcome.") for _,source,topic,body,plugin in ranked[:limit]]
         if con is None or npc.creature:
             return []
         terms = list(extra_terms) or (self._place_terms(npc.cell or npc.home) + npc.factions[:3] + ([npc.cls] if npc.cls else []))
@@ -701,7 +811,8 @@ class Mind:
             kinds[kind] = kinds.get(kind, 0) + 1
             text = _clip(body, 230)
             if kind == "line":
-                line = (f"- {speaker} has been heard saying: \"{text}\"" if speaker else f"- People around here say: \"{text}\"")
+                line = (f"- Authored account attributed to {speaker}: \"{text}\"" if speaker else f"- Authored account with no specific speaker: \"{text}\"")
+                line += " Treat as a perspective, not something you personally witnessed or a current quest result."
             elif kind == "terminal":
                 line = f"- From a terminal entry ({_clip(title, 60)}): {text}"
             else:
@@ -712,13 +823,37 @@ class Mind:
                 break
         return out
 
+    def _question_terms(self, player_text: str) -> list[str]:
+        """Retain Unicode names; short names must exist in the real index."""
+        try:
+            tokens = re.findall(r"[^\W\d_][\w'\-]*", player_text or "", re.UNICODE)
+            con = self._lore()
+            result = []
+            for token in tokens:
+                normal = token.casefold()
+                if normal in STOP:
+                    continue
+                if len(token) >= 4:
+                    result.append(token)
+                elif con is not None and (token[:1].isupper() or not token.isascii()):
+                    match = con.execute(
+                        "SELECT name FROM names WHERE lname=? AND kind IN ('npc','place','faction','race','class','quest','thing')",
+                        (normal,),
+                    ).fetchone()
+                    if match:
+                        result.append(str(match[0]))
+            return list(dict.fromkeys(result))
+        except sqlite3.Error as exc:
+            self.log(f"[NPC ENGINE] lore question terms failed: {exc}")
+            return []
+
     def turn_knowledge(self, npc: Npc, player_text: str) -> list[str]:
         """Facts that bear on what the player just asked, once per conversation each."""
-        words = [w for w in WORD.findall(player_text or "") if len(w) >= 4 and w.lower() not in STOP]
+        words = self._question_terms(player_text)
         caps = [c.strip() for c in re.findall(r"(?:[A-Z][a-z'\-]+(?:\s+(?:of|the)\s+|\s+)?){1,3}", player_text or "")]
         caps = [c for c in caps if len(c) > 3 and re.sub(r"'s$", "", c.split()[0].lower()) not in STOP | self.ALLOWED_CAPS]
         terms = caps + words
-        asks = "?" in (player_text or "") or re.search(r"\b(tell|know|heard|news|rumou?r|where|who|what|history|story|why)\b",
+        asks = any(q in (player_text or "") for q in ("?", "？")) or re.search(r"\b(tell|know|heard|news|rumou?r|where|who|what|history|story|why)\b",
                                                           (player_text or "").lower())
         conv = self._conv.setdefault(npc.sid, {"given": set()})
         conv["player_text"] = player_text or ""
@@ -740,28 +875,37 @@ class Mind:
             return "", []
 
         def lines_for(sql: str, args: tuple) -> list[str]:
-            out = []
-            for (body,) in con.execute(sql, args):
-                words = len(body.split())
-                if 4 <= words <= 26 and not re.search(r"[<>%{}\[\]]", body):
-                    out.append(body.strip())
+            out=[]
+            for (body,) in con.execute(sql,args):
+                text=str(body or "").strip()
+                if re.search(r"[<>%{}\[\]]",text):continue
+                # Keep an exact short authored sentence, not a generated rephrasing.
+                for part in re.split(r"(?<=[.!?])\s+",text):
+                    if 4<=len(part.split())<=26 and not re.search(r"\b(?:heard that|secret|mission|you (?:promised|agreed)|caius cosades)\b",part,re.I):
+                        out.append(part.strip())
+                        if len(out)>=150:return out
             return out
 
+        # INFO table preserves actual winning response and condition/result provenance.
+        # Never use a conditional quest line as if it were an always-known voice example.
+        where=(" FROM tes3_info_records WHERE dialogue_type IN (0,1,2) AND conditions='[]' AND quest_flags='[]' "
+               "AND COALESCE(player_faction,'')='' AND COALESCE(result_script,'')='' "
+               "AND COALESCE(rank,-1)=-1 AND COALESCE(player_rank,-1)=-1 "
+               "AND COALESCE(disposition_or_journal_index,0)<=0 ")
         if npc.key:
-            own = lines_for("SELECT d.body FROM links l JOIN docs d ON d.id=l.doc WHERE l.kind='speaker' AND l.key=? LIMIT 400",
-                            (npc.key,))
-            if own:
-                return "own", self._rotate(own, npc, n)
-        groups: list[str] = []
+            own=lines_for("SELECT response"+where+"AND actor=? COLLATE NOCASE LIMIT 400",(npc.key,))
+            if own:return "own",self._rotate(own,npc,n)
+        # No vanilla dialogue can be substituted for a custom NPC's missing authored voice.
+        if npc.modded:return "",[]
+        groups=[]
         for fk in npc.faction_keys[:4]:
-            groups += lines_for("SELECT d.body FROM links l JOIN docs d ON d.id=l.doc WHERE l.kind='faction' AND l.key=? LIMIT 200", (fk,))
-            if len(groups) > 30:
-                break
-        if len(groups) < 6 and npc.class_key:
-            groups += lines_for("SELECT d.body FROM links l JOIN docs d ON d.id=l.doc WHERE l.kind='class' AND l.key=? LIMIT 200", (npc.class_key,))
-        if len(groups) < 6 and npc.race_key:
-            groups += lines_for("SELECT d.body FROM links l JOIN docs d ON d.id=l.doc WHERE l.kind='race' AND l.key=? LIMIT 200", (npc.race_key,))
-        return ("kin", self._rotate(groups, npc, n)) if groups else ("", [])
+            groups+=lines_for("SELECT response"+where+"AND actor='' AND faction=? COLLATE NOCASE LIMIT 200",(fk.removeprefix("fact:"),))
+            if len(groups)>30:break
+        if len(groups)<6 and npc.class_key:
+            groups+=lines_for("SELECT response"+where+"AND actor='' AND class=? COLLATE NOCASE LIMIT 200",(npc.class_key.removeprefix("clas:"),))
+        if len(groups)<6 and npc.race_key:
+            groups+=lines_for("SELECT response"+where+"AND actor='' AND race=? COLLATE NOCASE LIMIT 200",(npc.race_key.removeprefix("race:"),))
+        return ("kin",self._rotate(groups,npc,n)) if groups else ("",[])
 
     def _rotate(self, lines: list[str], npc: Npc, n: int) -> list[str]:
         """A different handful each conversation, so examples never become a script."""
@@ -932,22 +1076,9 @@ class Mind:
         return int(row[0]) if row else 0
 
     def seed_sheet(self, npc: Npc) -> dict[str, Any]:
-        s = npc.sid
-        role = npc.role
-        who = " ".join(x for x in (npc.race, npc.cls) if x) or ("creature" if npc.creature else "local")
-        place = self._place_terms(npc.cell)[0] if npc.cell else self.world
-        background = f"A {who} who lives and works around {place}."
-        if npc.modded:
-            background += " Not one of the faces everyone already knows here; new enough to still be finding their place."
-        return {
-            "background": background,
-            "temperament": _pick(self.TEMPERAMENTS, s, "t"),
-            "speech": _pick(self.SPEECH, s, "s"),
-            "wants": _pick(self.WANTS.get(role, self.WANTS["common"]), s, "w"),
-            "fears": _pick(self.FEARS, s, "f"),
-            "secret": _pick(self.SECRETS, s, "x"),
-            "opinions": [], "people": [], "about_player": "",
-        }
+        # No invented private history, fear, or secret for a silent mod record.
+        return {"background": "", "temperament": "", "speech": "", "wants": "", "fears": "",
+                "secret": "", "opinions": [], "people": [], "about_player": ""}
 
     def sheet(self, npc: Npc) -> dict[str, Any]:
         row = self._state().execute("SELECT data, source FROM sheets WHERE npc=?", (npc.sid,)).fetchone()
@@ -962,40 +1093,31 @@ class Mind:
         with self._state() as con:
             con.execute("INSERT OR IGNORE INTO sheets(npc, data, source, updated) VALUES (?,?,?,?)",
                         (npc.sid, json.dumps(data), "seed", time.time()))
-        if not npc.creature:
-            self._queue("write", npc)
         return data
 
     def sheet_lines(self, npc: Npc) -> list[str]:
-        d = self.sheet(npc)
-        lines = ["## Your character sheet (who you are underneath; let it show, never recite it)"]
-        if d.get("background"):
-            lines.append(f"- Background: {_clip(d['background'], 320)}")
-        tm = "; ".join(x for x in (d.get("temperament"), f"you talk in {d['speech']}" if d.get("speech") else "") if x)
-        if tm:
-            lines.append(f"- Temperament: {tm}.")
-        wf = "; ".join(x for x in (f"you want {d['wants']}" if d.get("wants") else "", f"you fear {d['fears']}" if d.get("fears") else "") if x)
-        if wf:
-            lines.append(f"- {wf[0].upper() + wf[1:]}.")
-        if d.get("secret") and not npc.creature:
-            lines.append(f"- A secret (hint at it only with someone you trust): you {d['secret']}." if not str(d["secret"]).lower().startswith("you ")
-                         else f"- A secret (hint at it only with someone you trust): {d['secret']}.")
-        ops = [str(o) for o in d.get("opinions") or [] if str(o).strip()][:3]
-        if ops:
-            lines.append("- Opinions: " + "; ".join(_clip(o, 120) for o in ops) + ".")
-        ppl = [str(p) for p in d.get("people") or [] if str(p).strip()][:3]
-        if ppl:
-            lines.append("- People in your life: " + "; ".join(_clip(p, 100) for p in ppl) + ".")
-        if d.get("about_player"):
-            lines.append(f"- What you make of the player so far: {_clip(d['about_player'], 200)}")
-        home = self.home_lines(npc)
-        if home:
-            lines += home
-        elif npc.home and npc.home.lower() not in (npc.cell or "").lower():
-            lines.append(f"- Where you are usually found: {npc.home}.")
-        hw = self.HOMEWORLD.get(self.game)
-        if hw and npc.plugin.lower() in hw[0]:
-            lines.append(f"- Home: you live in {hw[1]}, not in {hw[2]}; talk about your own place and people.")
+        # Same character ID; authored identity and the wider-world lens are not rival biographies.
+        if npc.creature:
+            return []
+        lines = ["## Your identity and outlook (never recite this as a biography)"]
+        if npc.race or npc.cls:
+            lines.append("- Recorded identity: " + " ".join(v for v in (npc.race,npc.cls) if v) + ".")
+        if npc.home:
+            lines.append(f"- Usual placement: {npc.home}. This does not prove ownership or that you are there now.")
+        if npc.factions:
+            lines.append("- Recorded affiliations: " + ", ".join(npc.factions[:3]) + ".")
+        source, samples = self.voice_samples(npc, 2)
+        if source == "own" and samples:
+            lines.append('- Your authored dialogue shows your voice: ' + " / ".join('"' + line + '"' for line in samples)
+                         + ". Use for diction and attitude, never quote it or assert an old quest state.")
+        elif samples:
+            lines.append('- People of a related background give a register reference, not your history: '
+                         + " / ".join('"' + line + '"' for line in samples[:1]) + ".")
+        else:
+            lines.append("- No authored lines found. Use your recorded role lightly; no invented biography or private secret.")
+
+        lines.append("- Worldview: class, faction, home and recorded routes give you a perspective on local customs and wider affairs."
+                     " They do not prove personal travel, opinions, allegiances beyond the record, or firsthand knowledge.")
         return lines
 
     def note_talk(self, npc: Npc, memory_summary: str = "") -> None:
@@ -1005,8 +1127,7 @@ class Mind:
         with con:
             con.execute("UPDATE sheets SET talks = talks + 1 WHERE npc=?", (npc.sid,))
         row = con.execute("SELECT talks, grown_at, source FROM sheets WHERE npc=?", (npc.sid,)).fetchone()
-        if row and memory_summary and row[0] - row[1] >= 4 and not npc.creature:
-            self._queue("grow", npc, memory_summary)
+        # Durable relationship evidence already lives in the saved memory; don't synthesize a competing biography here.
 
     def _queue(self, kind: str, npc: Npc, payload: str = "") -> None:
         k = f"{kind}:{payload if kind == 'dm' else npc.sid}"
@@ -1275,12 +1396,10 @@ class Mind:
         con = self._state()
         with con:
             con.execute("INSERT OR REPLACE INTO npc_town(npc, town, name) VALUES (?,?,?)", (npc.sid, town.lower(), npc.name))
-        have = con.execute("SELECT COUNT(*) FROM canon WHERE town=? AND active=1", (town.lower(),)).fetchone()[0]
-        last = (con.execute("SELECT last_said FROM dm_state WHERE town=?", (town.lower(),)).fetchone() or (0,))[0]
-        new = con.execute("SELECT COUNT(*) FROM said s JOIN npc_town n ON n.npc=s.npc WHERE n.town=? AND s.id>?",
-                          (town.lower(), last)).fetchone()[0]
-        if have == 0 or new >= self.DM_LINES:
-            self._queue("dm", npc, town)
+        # Spoken dialogue is a transcript, not an engine-confirmed fact. Do not ask a
+        # model to promote a town's recent generated speech into permanent canon.
+        # Explicit player DM changes remain recorded by dm_apply; native facts come
+        # from the attested world/lore index and actual engine events.
 
     def revalidate_canon(self) -> int:
         """After the library is (re)built: canon or corrections naming people or places that are no longer in this world
@@ -1301,19 +1420,35 @@ class Mind:
         return gone
 
     def canon_lines(self, npc: Npc) -> list[str]:
+        """Read only explicit player-authorized durable facts/corrections; quarantine talk."""
         town = self._town_key(npc).lower()
         con = self._state()
-        facts = [r[0] for r in con.execute("SELECT fact FROM canon WHERE town=? AND active=1 ORDER BY id DESC LIMIT ?",
-                                           (town, self.CANON_SHOWN))] if town else []
-        fixes = con.execute("SELECT id, text FROM corrections WHERE npc=? AND uses<2 ORDER BY id DESC LIMIT 2",
-                            (npc.sid,)).fetchall()
+        facts = [r[0] for r in con.execute(
+            "SELECT fact FROM canon WHERE town=? AND active=1 AND source='player' ORDER BY id DESC LIMIT ?",
+            (town, self.CANON_SHOWN),
+        )] if town else []
+        # Old automatic DM corrections have no source field. A correction is trusted
+        # here only when it is linked to a non-undone player DM operation's undo receipt.
+        approved = set()
+        for (raw,) in con.execute("SELECT undo FROM dm_changes WHERE undone=0"):
+            try:
+                rows = json.loads(raw)
+                if isinstance(rows, list):
+                    approved.update(row["id"] for row in rows
+                                    if isinstance(row, dict) and row.get("table") == "corrections"
+                                    and row.get("action") == "remove" and type(row.get("id")) is int)
+            except (ValueError, TypeError):
+                continue
+        fixes = [(i, text) for i, text in con.execute(
+            "SELECT id, text FROM corrections WHERE npc=? AND uses<2 ORDER BY id DESC", (npc.sid,))
+                 if i in approved][:2]
         out: list[str] = []
         if facts:
-            out += ["## What people here hold true (the town's shared story; build on it, never contradict it)"]
+            out += ["## Town facts explicitly established by the player"]
             out += [f"- {_clip(f, 220)}" for f in facts]
         if fixes:
-            out += ["## Something you got wrong before (set it straight naturally if it comes up)"]
-            out += [f"- {_clip(t, 220)}" for _i, t in fixes]
+            out += ["## Explicit player-authorized correction (when relevant)"]
+            out += [f"- {_clip(text, 220)}" for _i, text in fixes]
             with con:
                 con.executemany("UPDATE corrections SET uses=uses+1 WHERE id=?", [(i,) for i, _t in fixes])
         return out
@@ -1329,86 +1464,24 @@ class Mind:
         return people, places
 
     def dm_pass(self, town: str) -> dict[str, int]:
-        """One look at a town. Returns what changed (for logs and the quality harness)."""
+        """Retire a queued speech review without turning speculative text into game facts.
+
+        The automatic conversation director still plans local turns from attested
+        evidence. Explicit DM instructions continue through the player-facing DM
+        operation path. Keep historical canon rows and transcripts for inspection;
+        never create new canon or corrections from model-produced conversation alone.
+        """
         town_l = (town or "").lower()
-        con = self._state()
         result = {"added": 0, "retired": 0, "corrections": 0, "rejected": 0}
-        if not town_l or self._llm is None:
+        if not town_l:
             return result
+        con = self._state()
         last = (con.execute("SELECT last_said FROM dm_state WHERE town=?", (town_l,)).fetchone() or (0,))[0]
-        lines = con.execute("SELECT s.id, n.name, s.npc, s.text FROM said s JOIN npc_town n ON n.npc=s.npc "
-                            "WHERE n.town=? AND s.id>? ORDER BY s.id LIMIT 40", (town_l, last)).fetchall()
-        canon = con.execute("SELECT id, fact FROM canon WHERE town=? AND active=1 ORDER BY id DESC LIMIT 12", (town_l,)).fetchall()
-        people, places = self._town_data(town)
-        names_said = " ".join(t for _i, _n, _s, t in lines)
-        caps = list(dict.fromkeys(re.findall(r"(?<![\w'])[A-Z][\w'\-]+(?:\s+(?:of|the)?\s*[A-Z][\w'\-]+)*", names_said)))[:10]
-        facts = []
-        lore = self._lore()
-        if lore is not None and caps:
-            for _id, kind, title, body, *_rest in self._fts(lore, caps, limit=12)[:6]:
-                facts.append(f"[{kind}] {_clip(body, 200)}")
-        world = f"{town} in {self.title}"
-        system = (f"You are the keeper of the world for {world}. You keep the townsfolk's shared story consistent with the "
-                  "game's real data. The data always wins; shared canon beats one person's word. Never invent named people, "
-                  "places or factions that are not in the data. Reply with one JSON object and nothing else.")
-        data_block = ("People who live here: " + ("; ".join(people[:30]) or "unknown") + "\n"
-                      "Places here: " + (", ".join(places[:20]) or "unknown") + "\n"
-                      + ("Facts from the game data:\n" + "\n".join(facts) + "\n" if facts else ""))
-        canon_block = "\n".join(f"#{i}: {f}" for i, f in canon) or "(none yet)"
-        if lines:
-            said_block = "\n".join(f"{n}: {t}" for _i, n, _s, t in lines)
-            task = ("Check what was said against the data and the canon. Return JSON with: "
-                    '"add" (list of up to 3 short new facts about this town that people said and that fit the data and canon; '
-                    'plain statements, no quotes), "retire" (list of canon numbers that the data or other canon contradicts), '
-                    '"fix" (list of {"name": who said something false, "correction": one sentence they should know now}).')
-        else:
-            said_block = "(nobody has talked here yet)"
-            task = ("This town has no shared story yet. Return JSON with \"add\": 4 short facts everyone here would know, "
-                    "built only from the people and places above: who runs what, a local worry, a custom or habit, "
-                    "and a rumor about one of the real places. \"retire\" and \"fix\" as empty lists.")
-        user = f"{data_block}\nCurrent canon:\n{canon_block}\n\nWhat people said lately:\n{said_block}\n\n{task}"
-        out = self._ask_json(system, user, max_tokens=500)
-        top = lines[-1][0] if lines else last
+        top = con.execute("SELECT MAX(s.id) FROM said s JOIN npc_town n ON n.npc=s.npc WHERE n.town=?",
+                          (town_l,)).fetchone()[0]
         with con:
-            con.execute("INSERT OR REPLACE INTO dm_state(town, last_said, t) VALUES (?,?,?)", (town_l, top, time.time()))
-        if not out:
-            return result
-        context = (data_block + " " + canon_block).lower()
-        now = time.time()
-        with con:
-            for f in (out.get("add") or [])[:4]:
-                f = _clip(" ".join(str(f).split()), 220)
-                if len(f) < 12:
-                    continue
-                if self.invented_names(f, context) or self.FOREIGN.search(f):
-                    result["rejected"] += 1    # the DM may not hallucinate either
-                    continue
-                if any(self._sim(_tokens(f), _tokens(c)) > 0.6 for _i, c in canon):
-                    continue
-                con.execute("INSERT INTO canon(town, fact, source, t) VALUES (?,?,?,?)",
-                            (town_l, f, "seed" if not lines else "said", now))
-                result["added"] += 1
-            ids = {i for i, _f in canon}
-            for r in out.get("retire") or []:
-                try:
-                    rid = int(str(r).lstrip("#"))
-                except ValueError:
-                    continue
-                if rid in ids:
-                    con.execute("UPDATE canon SET active=0, note='retired by the DM' WHERE id=?", (rid,))
-                    result["retired"] += 1
-            sids = {n.lower(): s for _i, n, s, _t in lines}
-            for fx in out.get("fix") or []:
-                if not isinstance(fx, Mapping):
-                    continue
-                sid = sids.get(str(fx.get("name") or "").lower())
-                text = _clip(" ".join(str(fx.get("correction") or "").split()), 220)
-                if sid and len(text) > 10 and not self.invented_names(text, context):
-                    con.execute("INSERT INTO corrections(npc, text, t) VALUES (?,?,?)", (sid, text, now))
-                    result["corrections"] += 1
-        if any(result.values()):
-            self.log(f"[NPC ENGINE] DM {town}: +{result['added']} canon, {result['retired']} retired, "
-                     f"{result['corrections']} corrections, {result['rejected']} rejected")
+            con.execute("INSERT OR REPLACE INTO dm_state(town,last_said,t) VALUES (?,?,?)",
+                        (town_l, max(last, top or 0), time.time()))
         return result
 
     # ------------------------------------------------------------------------------------------- the DM page
@@ -1806,6 +1879,9 @@ class Mind:
         for prev in self._recent_own(sid):
             if self._sim(toks, prev.split()) >= 0.6:
                 return "it repeats something this character already said"
+        for prev in self._recent_others(sid, 12):
+            if self._sim(toks, prev.split()) >= 0.66:
+                return "another character just said nearly the same line"
         for prev in self._recent_others(sid):
             if self._sim(toks, prev.split()) >= 0.75:
                 return "another character said nearly the same line"
@@ -1850,6 +1926,23 @@ class Mind:
             return delta
         conv = self._conv.get(self._sid_for(npc_id, name), {})
         return delta if self.hostile(player_text or conv.get("player_text", "")) else 0
+
+    PROMPT_LEAK = re.compile(
+        r"(?i)(?:\bwrite (?:only|exactly) (?:line|\d+|one|two|three|four|five|six)\b|"
+        r"\beach speaker (?:picks up|answers)\b|\breply with (?:only|exactly|one)\b|"
+        r"\bin the form ['\"]?speaker name|\blines so far:|\bscene direction \(private|"
+        r"\bthis is the last line:|\bdo not force one turn per npc\b).*$",
+        re.S,
+    )
+
+    @classmethod
+    def strip_prompt_leak(cls, text: str) -> str:
+        if not text:
+            return ""
+        cleaned = cls.PROMPT_LEAK.sub("", text).strip().rstrip(",;:- ")
+        if cleaned and cleaned[-1] not in ".!?\"'":
+            cleaned += "."
+        return cleaned if len(cleaned.split()) >= 3 else ""
 
     META = re.compile(r"\b(as an ai|language model|my (prompt|instructions|programming)|role-?play|this game|npc|the player|"
                       r"game master|character sheet|system message)\b", re.I)
@@ -1961,6 +2054,7 @@ class Mind:
     def begin(self, npc: Npc, system_prompt: str) -> None:
         conv = self._conv.setdefault(npc.sid, {"given": set()})
         conv["context"] = (system_prompt or "").lower()
+        conv["system"] = system_prompt or ""
         conv["changed"] = False
         conv["first"] = True
         conv["n"] = 0
@@ -1977,6 +2071,11 @@ class Mind:
             sentence = sentence[label.end():].strip()   # "Dynari: My feet..." -> the speaker label is not speech
             if not sentence:
                 return ""
+        if self.PROMPT_LEAK.search(sentence):
+            self.log(f"[NPC ENGINE] stripped prompt leak in {name}: {sentence!r}")
+            sentence = self.strip_prompt_leak(sentence)
+            if not sentence:
+                return ""
         sentence = clean_spoken(name, sentence)
         sid = self._sid_for(npc_id, name)
         conv = self._conv.setdefault(sid, {"given": set()})
@@ -1990,14 +2089,19 @@ class Mind:
         if not probs:
             self.record(sid, sentence)
             return sentence
-        fixed = self._rewrite(name, sentence, probs, player_text)
+        soft = ("names something", "too long", "opens the same way", "keeps leaning", "keep using")
+        if all(any(k in p for k in soft) for p in probs):
+            # Style notes only: the model's own in-character line beats a rewrite written without the character.
+            self.record(sid, sentence)
+            return sentence
+        fixed = self._rewrite(name, sentence, probs, player_text, persona=conv.get("system", ""))
         conv["changed"] = True
         if fixed:
             conv["last_fix"] = fixed
         if fixed:
             hard = [p for p in self.problems(sid, fixed, context, creature) if "too long" not in p]
             if hard:   # one more try, free of the old wording: a fresh line beats a patched stock one
-                again = self._rewrite(name, fixed, hard, player_text, fresh=True)
+                again = self._rewrite(name, fixed, hard, player_text, fresh=True, persona=conv.get("system", ""))
                 if again and not [p for p in self.problems(sid, again, context, creature) if "too long" not in p]:
                     fixed, hard = again, []
                     conv["last_fix"] = again
@@ -2013,21 +2117,28 @@ class Mind:
         return ""
 
     def _sid_for(self, npc_id: str, name: str) -> str:
-        with self._lock:
-            for (rid, rname), npc in self._resolved.items():
-                if rid == str(npc_id or "") and (not name or rname == name):
-                    return npc.sid
+        if self._lore() is not None:
+            with self._lock:
+                matches = {npc.sid for key, npc in self._resolved.items()
+                           if key[0] == str(npc_id or "") and (not name or key[1] == name)}
+            if len(matches) == 1:
+                return next(iter(matches))
         return str(npc_id or name or "").strip() or "unknown"
 
-    def _rewrite(self, name: str, sentence: str, probs: list[str], player_text: str, fresh: bool = False) -> str:
+    def _rewrite(self, name: str, sentence: str, probs: list[str], player_text: str, fresh: bool = False,
+                 persona: str = "") -> str:
         if self._llm is None:
             return ""
+        # The rewrite speaks as the same character under the same rules (personality, memories, Rated M
+        # romance guidelines); without them it produced flat, characterless stock answers.
+        role = (persona.strip() + "\n\n") if persona.strip() else ""
         if fresh:
-            system = f"You write one spoken line for {name}, a character in {self.title}. Reply with only the spoken line."
-            user = (f"The player said: \"{_clip(player_text, 200)}\"\nA draft answer was: \"{sentence}\"\n"
-                    f"It failed because {'; '.join(probs)}.\nWrite a different answer in under 15 words, in plain everyday "
-                    "words, that answers the player directly. Use none of the draft's wording, no greeting formula, no "
-                    "remark on the player's looks or travels, and no names unless the player used them.")
+            system = (f"{role}You now write one spoken line for {name}, a character in {self.title}, true to everything "
+                      "above. Reply with only the spoken line.")
+            user = (f"The player said: \"{_clip(player_text, 300)}\"\nA draft answer was: \"{sentence}\"\n"
+                    f"It failed because {'; '.join(probs)}.\nWrite a different answer that responds to exactly what the "
+                    f"player said, in {name}'s own voice, mood and attitude, one or two spoken sentences. Use none of the "
+                    "draft's wording and no greeting formula.")
             try:
                 raw = self._llm(system, [{"role": "user", "text": user}], 60) or ""
             except Exception:
@@ -2035,10 +2146,10 @@ class Mind:
             raw = re.sub(r"<(think|thought)>.*?</\1>", "", raw, flags=re.S | re.I).strip()
             raw = raw.splitlines()[0].strip() if raw else ""
             return re.sub(r"^[A-Z][\w' .\-]{0,40}:\s+", "", raw).strip().strip('"').strip()
-        system = (f"You fix one spoken line for {name}, a character in {self.title}. Keep the meaning and the character's "
-                  "voice. Reply with only the corrected spoken line.")
-        user = (f"The player said: \"{_clip(player_text, 200)}\"\nThe line: \"{sentence}\"\nProblems: {'; '.join(probs)}.\n"
-                "Rewrite it as one natural spoken sentence under 20 words that fixes every problem. If it named something "
+        system = (f"{role}You now fix one spoken line for {name}, a character in {self.title}, true to everything above. "
+                  "Keep the meaning, the heat and the character's voice. Reply with only the corrected spoken line.")
+        user = (f"The player said: \"{_clip(player_text, 300)}\"\nThe line: \"{sentence}\"\nProblems: {'; '.join(probs)}.\n"
+                "Rewrite it as natural speech (one or two sentences) that fixes every problem. If it named something "
                 "that doesn't exist, say it without that name. If it was a stock phrase, say it the way only this person would.")
         try:
             raw = self._llm(system, [{"role": "user", "text": user}], 70) or ""
@@ -2069,6 +2180,12 @@ class Mind:
                 conv["changed"] = False
                 streamed = [self._DISP_DOWN.sub("", s) if not self.hostile(player_text) else s for s in streamed]
                 return (" ".join(s for s in streamed if s) + (" " + tags if tags else "")).strip()
+            if not streamed and conv.get("changed"):
+                # Every streamed sentence was dropped. Never fall back to the raw, unreviewed reply.
+                conv["changed"] = False
+                self.log(f"[NPC ENGINE] {name}: every sentence of the reply was dropped; nothing spoken "
+                         f"(raw reply was {_clip(body, 160)!r})")
+                return tags
             return reply
         sentences = [s for s in re.split(r"(?<=[.!?])\s+", body.strip()) if s.strip()]
         kept = [self.review_sentence(npc_id, name, s, player_text, creature) for s in sentences]
@@ -2093,9 +2210,13 @@ class Mind:
         """Everything the engine adds to a new conversation's fixed system prompt."""
         self.touch()
         self.dm_note(npc)
-        self.note_talk(npc, str((memory or {}).get("long_term_summary") or ""))
+        # A bio is not a memory: the NPC keeps its own permanent memory, so no memory text feeds the sheet
+        # (user, 2026-12-14). The talk is only counted; the sheet evolves through the DM pass.
+        self.note_talk(npc)
         out: dict[str, list[str]] = {"standard": list(CREATURE_STANDARD if npc.creature else STANDARD)}
         out["identity"] = self.sheet_lines(npc) + self.dm_lines(npc)
+        if npc.cell and not npc.creature:
+            out["identity"].insert(1, f"- Current location & station: You are standing inside {npc.cell} right now (never speak of it as a distant town), and your actual station/role is {npc.cls or 'local resident'} (never claim guard watch, noble orders, or services outside your role).")
         if not npc.creature:
             out["identity"] += self.world_lines(npc)
             out["identity"] += self.canon_lines(npc)
@@ -2190,12 +2311,15 @@ def set_llm_fallback(fn: Callable[[], None]) -> None:
     _LLM_FALLBACK = fn
 
 
-def configure(game: str, backend_root: Any, game_root: Any = None, package: str = "", log: Callable[[str], None] = print) -> Mind:
+def configure(game: str, backend_root: Any, game_root: Any = None, package: str = "", log: Callable[[str], None] = print, *, start_background_library: bool = True, grounding=None) -> Mind:
     """Once per process: the game's mind, with its lore library building in the background."""
     global _MIND
     if _MIND is None or _MIND.game != game:
-        _MIND = Mind(game, Path(backend_root), Path(game_root) if game_root else None, package or (__package__ or ""), log=log)
-        _MIND.start_library()
+        _MIND = Mind(game, Path(backend_root), Path(game_root) if game_root else None, package or (__package__ or ""), log=log, grounding=grounding)
+        if start_background_library:
+            _MIND.start_library()
+    elif _MIND.grounding != grounding:
+        raise ValueError("NPC mind already bound to a different runtime selection")
     return _MIND
 
 

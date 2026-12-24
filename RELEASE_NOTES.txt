@@ -1,0 +1,20 @@
+Sentient Morrowind 5.4 — Grounded Dialogue & Memory Reliability
+
+Changes
+- Native Direct Chat, hands-free Auto Talk, Listen and creature/NPC Bark enforce exact live actor identities and turn order. Unsupported actions are not silently presented as completed; eligible services and dialogue facts are grounded in actual game records and current scene context.
+- Improved grouping, recipient and speaker validation, repeated-line rejection, targeted retries, and cloud six-turn batches. NPCs can participate in natural autonomous roleplay without requiring a microphone. Model-dependent style and response times vary.
+- Save-scoped NPC memories preserve the earlier timeline while excluding conversations from an abandoned future branch when an older save is loaded. Runtime and active mod-profile grounding are selected independently for original Morrowind+MWSE and OpenMW.
+- Local game-data indexing, mod-aware identities, safer runtime and MO2 launch context. The update does not require Meta AI, a browser extension, or a private castle mod.
+
+Verification
+Original Morrowind+MWSE and OpenMW both passed native Direct, Auto, Listen, and Bark playback checks, genuine isolated save/restart/load memory restoration, and clean installation checks. Tested cloud dialogue; local model quality, individual third-party mod combinations, full NEMAS playthroughs, and every possible in-session reload are not guaranteed. Voices were disabled in the final dialogue qualification. No private saves, keys, memory databases, or custom castle assets are included.
+
+Provider and privacy
+Configure Gemini or OpenRouter with your own key for cloud play, or use the documented local model path. Dialogue and relevant gameplay context are sent to the provider you select. Model availability, quotas and charges vary. Optional XTTS setup downloads its models separately; use voice samples that you are authorized to use.
+
+Credits
+BooskTheBold — Sentient Morrowind: https://www.nexusmods.com/morrowind/mods/60221
+MVXK21 — Living Morrowind and native chat contribution: https://www.nexusmods.com/morrowind/mods/61045
+The Living Morrowind contribution is reused with attribution and without monetization. This release is free; do not place it behind payment or donations.
+
+Installation: source-only Nexus edition. Use official Python 3.10+; extract the entire archive and run sentient_morrowind_setup.pyw. See README_INSTALL.txt and README_OPENMW.txt for manual/MO2/OpenMW installation. Keep Sentient_Morrowind_Chat.esp enabled; OpenMW also requires sentient_morrowind.omwscripts. Do not enable Living Morrowind chat at the same time.

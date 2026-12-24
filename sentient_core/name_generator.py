@@ -797,7 +797,7 @@ def canonical_generic_entity_key(
     """Return a per-instance storage key for generic actors (OpenMW & MWSE)."""
     eid = str(entity_id or "").strip()
     iid = str(instance_id or "").strip()
-    if is_generic and eid and iid and "#" not in eid:
+    if is_generic and eid and iid and "#" not in eid and eid.casefold() != iid.casefold():
         return f"{eid}#{iid}"
     return eid
 
